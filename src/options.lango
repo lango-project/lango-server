@@ -20,7 +20,7 @@ export contains(items, value)
 export options(root, supplied = null)
 export deployment(directory)
 export attributes(tag, allowed)
-export readDeployment(directory)
+export readDeployment(directory, credentials = true)
 
 attributes(tag, allowed)
     for tag.attributes() as key: value
@@ -100,7 +100,7 @@ options(root, supplied = null)
 deployment(directory)
     return options(directory, readDeployment(directory))
 
-readDeployment(directory)
+readDeployment(directory, credentials = true)
     file = path/join(directory, "deploy.xml")
     root = xml2obj(fs/readFileSync(file, "utf8"))
     if root.tag() != "deploy"
@@ -155,6 +155,8 @@ readDeployment(directory)
               continue
           case "jwt"
               attributes(tag, ["issuer", "audience", "ttlSeconds", "keyEnv", "keysFile", "activeKeyId"])
+              if !credentials
+                  continue
           else
               throw "Unknown deployment section: ${name}"
         for tag.attributes() as key: value

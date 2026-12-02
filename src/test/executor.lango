@@ -8,6 +8,9 @@ import js global process
 import js global Promise
 import js global Object
 import js global Date
+import js global AbortController
+import js global setTimeout
+import js global clearTimeout
 
 makeFixture()
     dir = fs/mkdtempSync(path/resolve(".test-output", "executor-"))
@@ -276,6 +279,37 @@ test "attempt deadlines terminate blocking code, roll back pending writes and re
     return withExecutor(run, {
         timeoutMs: 300
     })
+
+test "an external claim-loss signal aborts execution and a per-attempt deadline overrides the default"
+    run = (executor, fixture)
+        controller = new AbortController()
+        pending = executor.execute(task("block", "aborted"), {
+            signal: controller.signal
+            timeoutMs: 5000
+        })
+        abort = ()
+            capture controller
+            controller.abort()
+        timer = setTimeout(abort, 150)
+        return chain failure(pending, "ExecutionAborted", false)
+          then(ignored)
+            capture fixture
+            capture executor
+            assert count(fixture, "aborted") == 0
+            return failure(executor.execute(task("block", "override"), {
+                timeoutMs: 150
+            }), "ExecutionTimeout", false)
+          then(ignored)
+            capture fixture
+            capture executor
+            assert count(fixture, "override") == 0
+            return executor.execute(task("inspect"))
+          then(result)
+            assert result.userId == "alice"
+          finally
+            capture timer
+            clearTimeout(timer)
+    return withExecutor(run)
 
 test "readonly execution identity, missing HTTP contexts and invalid output remain failures"
     run = (executor, fixture)

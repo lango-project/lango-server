@@ -23,7 +23,7 @@ The package exports two synchronous configuration readers:
 - `readDatabaseConfiguration(directory)` reads the application's `deploy.xml` and returns its normalized database settings, or null when no database is configured. Relative SQLite paths and PostgreSQL environment variables use the same rules as Server.
 - `readJobRoutes(directory)` returns resolved internal job targets, including inherited policies and centrally configured password freshness requirements. It rejects unknown policies when a policy registry is present.
 
-These readers do not start HTTP, open database connections, or require JWT configuration when no JWT section exists. They still parse and validate deployment XML structure and resolve modules from the application directory. A module's handler export is checked during execution preparation, not by these configuration readers.
+These readers do not start HTTP or open database connections. They validate JWT section structure but do not resolve JWT environment secrets or read signing-key files; HTTP deployment continues to resolve and validate those credentials normally. They still parse deployment XML and resolve modules from the application directory. A module's handler export is checked during execution preparation, not by these configuration readers.
 
 The database reader returns a connection URL that may contain credentials. Treat its result as internal configuration and do not serialize or log it.
 
@@ -51,6 +51,8 @@ createExecutor(directory)
 `identity` is mandatory. Its exported function and every registered job handler are loaded before `start()` resolves. Worker count, queue capacity, and timeouts are independent of HTTP settings. All timeouts are milliseconds; `timeoutMs` includes time waiting in the executor's local queue. Closing stops admission, drains accepted work within the shutdown limit, and releases the pool. A second start is rejected; repeated close is safe.
 
 `start()`, `execute(task)`, and `close()` return Promises. The executor does not connect to pg-boss, retry jobs, create schedules, or automatically wrap a handler in a database transaction. Those responsibilities remain with the queue integration and application.
+
+`execute(task, options)` additionally accepts an optional native `signal` (AbortSignal) and a positive `timeoutMs` override for this attempt. The override replaces the executor's default deadline; Boss uses trusted claimed-job expiration metadata. An already-aborted or subsequently aborted signal rejects with `ExecutionAborted` and `permanent: false`, and removes the signal listener when execution settles. Aborting a running task terminates its local worker; aborting queued work prevents its invocation.
 
 ### Trusted execution task
 

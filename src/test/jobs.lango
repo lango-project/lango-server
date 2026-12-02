@@ -5,6 +5,8 @@ import "../group"
 import "../job_configuration"
     readDatabaseConfiguration(directory)
     readJobRoutes(directory)
+import "../options"
+    deployment(directory)
 import js "@lango-project/lango-server" as api
 import js "node:fs" as fs
 import js "node:path" as path
@@ -104,6 +106,7 @@ test "worker configuration reuses PostgreSQL and route policy settings without H
         xml = <deploy>
             <database type="postgresql" connectionEnv="LANGO_JOB_CONFIG_TEST_DB" queryTimeoutMs="250"/>
             <policies reauthSeconds="90"><policy name="admin"/></policies>
+            <jwt keysFile="./not-shared-with-workers.json"/>
         </deploy>
         fs/writeFileSync(path/join(dir, "deploy.xml"), "${xml}")
         xml = <routes><job path="/run" module="./handler.mjs" handler="run" queue="reports" policy="admin"/></routes>
@@ -113,6 +116,10 @@ test "worker configuration reuses PostgreSQL and route policy settings without H
         assert config.connection == process.env.LANGO_JOB_CONFIG_TEST_DB
         assert config.queryTimeoutMs == 250
         assert readJobRoutes(dir)[0].reauthSeconds == 90
+        http = ()
+            capture dir
+            deployment(dir)
+        check/throws(http)
         xml = <routes><job path="/run" module="./handler.mjs" handler="run" queue="reports" policy="unknown"/></routes>
         fs/writeFileSync(path/join(dir, "routes.xml"), "${xml}")
         action = ()

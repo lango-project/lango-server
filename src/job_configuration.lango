@@ -1,5 +1,5 @@
 import "./options"
-    readDeployment(directory)
+    readDeployment(directory, credentials = true)
 import "./database_options"
     databaseOptions(root, spec, workers)
 import "./routes"
@@ -15,7 +15,7 @@ export readJobRoutes(directory)
 
 readDatabaseConfiguration(directory)
     root = path/resolve(directory)
-    settings = readDeployment(root)
+    settings = readDeployment(root, false)
     workers = 2
     if settings.workers != null
         workers = Number(settings.workers)
@@ -23,7 +23,7 @@ readDatabaseConfiguration(directory)
 
 readJobRoutes(directory)
     root = path/resolve(directory)
-    settings = readDeployment(root)
+    settings = readDeployment(root, false)
     routes = new Routes(root)
     routes.xml(path/join(root, "routes.xml"))
     return resolvePolicies(routes.jobs(), policyRegistry(settings.policies))

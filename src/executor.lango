@@ -15,13 +15,14 @@ import js global Number
 import js global Promise
 import js global Error
 import js global AbortController
+import js global AbortSignal
 import js global setTimeout
 import js global clearTimeout
 
 export class Executor(directory, settings)
     methods
         start()
-        execute(task)
+        execute(task, options = null)
         close()
 
 Executor(directory, settings)
@@ -130,17 +131,28 @@ Executor:start()
         capture timer
         clearTimeout(timer)
 
-Executor:execute(task)
+Executor:execute(task, options = null)
     if @state != "running"
         return Promise/reject("Executor is not running")
     try
         task = validateTask(task, @definition.targets)
+        options = executionOptions(options, @timeout)
     catch error
         return Promise/reject(error)
     controller = new AbortController()
     status = {
         expired: false
     }
+    signal = options.signal
+    abort = ()
+        capture controller
+        controller.abort()
+    if signal != null
+        signal.addEventListener("abort", abort, {
+            once: true
+        })
+        if signal.aborted
+            controller.abort()
     expire = ()
         capture controller
         capture status
@@ -148,7 +160,7 @@ Executor:execute(task)
             return null
         status.expired = true
         controller.abort()
-    timer = setTimeout(expire, @timeout)
+    timer = setTimeout(expire, options.timeoutMs)
     return chain @pool.run(task, {
         signal: controller.signal
     })
@@ -163,10 +175,16 @@ Executor:execute(task)
       catch(error)
         capture status
         capture task
+        capture signal
         if status.expired
             error = new Error("Execution attempt timed out")
             error.code = "ExecutionTimeout"
             error.permanent = false
+          else
+              if signal != null and signal.aborted
+                  error = new Error("Execution attempt was aborted")
+                  error.code = "ExecutionAborted"
+                  error.permanent = false
         if !is_object(error)
             error = new Error("${error}")
         if error.permanent != true
@@ -178,7 +196,26 @@ Executor:execute(task)
         throw error
       finally
         capture timer
+        capture signal
+        capture abort
         clearTimeout(timer)
+        if signal != null
+            signal.removeEventListener("abort", abort)
+
+executionOptions(options, timeout)
+    if options == null
+        options = {}
+    if !is_object(options) or is_array(options)
+        throw "Execution options must be a map"
+    for options as key: value
+        if key != "signal" and key != "timeoutMs"
+            throw "Unknown execution option: ${key}"
+    if options.signal != null and !is_kindof(options.signal, AbortSignal)
+        throw "Execution signal must be an AbortSignal"
+    return {
+        signal: options.signal
+        timeoutMs: limit(options.timeoutMs, timeout, 1, 2147483647, "timeoutMs")
+    }
 
 validateTask(task, targets)
     if task == null or !is_object(task) or is_array(task)
