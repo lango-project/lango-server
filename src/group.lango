@@ -3,6 +3,7 @@ import js global Object
 export class Group(routes, spec, prefix = "", inheritedModule = null, inheritedAuth = null, inheritedPolicy = null, inheritedReauthSeconds = null)
     methods
         endpoint(spec)
+        job(spec)
         longpoll(spec)
         group(spec)
         include(spec)
@@ -40,6 +41,16 @@ Group:longpoll(spec)
     if item.fallback != null
         item.fallback = "${@prefix}${item.fallback}"
     @routes.longpoll(item)
+    return @this
+
+Group:job(spec)
+    item = merged(spec)
+    if !is_string(item.path) or !item.path.startsWith("/")
+        throw "Job path must begin with /"
+    item.path = "${@prefix}${item.path}"
+    if item.module == null
+        item.module = @module
+    @routes.job(item)
     return @this
 
 Group:group(spec)

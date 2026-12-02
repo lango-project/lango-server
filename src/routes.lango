@@ -19,6 +19,8 @@ import "./longpoll_options"
 export class Routes(root)
     methods
         endpoint(spec)
+        job(spec)
+        jobs()
         addMiddleware(name, spec)
         middlewares()
         longpoll(spec)
@@ -31,6 +33,7 @@ export class Routes(root)
 Routes(root)
     @root = path/resolve(root)
     @items = []
+    @jobs = []
     @events = {}
     @middlewares = Object/create(null)
 
@@ -59,6 +62,35 @@ Routes:checkPath(path)
         if existing.key == pattern.key
             throw "Conflicting endpoint pattern: ${path}"
     return null
+
+Routes:job(spec)
+    allowed = ["path", "module", "handler", "queue", "policy", "auth", "reauthSeconds"]
+    for spec as key: value
+        if !allowed.includes(key)
+            throw "Unknown job route option: ${key}"
+    item = new Endpoint(spec)
+    if item.path.includes("*") or item.path.includes("{") or item.path.includes("}")
+        throw "Job routes require an exact path"
+    if !is_string(spec.queue) or spec.queue.trim() != spec.queue or spec.queue == ""
+        throw "Job route requires a queue name"
+    for @jobs as other
+        if other.path == item.path
+            throw "Duplicate job route: ${item.path}"
+    @jobs.add({
+        path: item.path
+        module: resolveModule(item.module, @root)
+        handler: item.handler
+        queue: spec.queue
+        policy: item.policy
+        auth: item.auth
+        reauthSeconds: item.reauthSeconds
+        reauthExplicit: item.reauthExplicit
+        legacyAuth: item.legacyAuth
+    })
+    return @this
+
+Routes:jobs()
+    return from_json(to_json(@jobs))
 
 Routes:addMiddleware(name, spec)
     middlewareName(name)
@@ -183,6 +215,18 @@ Routes:collect(parent, prefix, inheritedModule, inheritedAuth, directory, stack,
         if reauthSeconds == null
             reauthSeconds = inheritedReauthSeconds
         switch tag.tag()
+          case "job"
+              attributes(tag, ["path", "module", "handler", "queue", "auth", "policy", "reauthSeconds"])
+              leaf(tag)
+              job({
+                  path: joinPath(prefix, spec.path)
+                  module: resolveModule(mod, directory)
+                  handler: spec.handler
+                  queue: spec.queue
+                  auth: auth
+                  policy: policy
+                  reauthSeconds: reauthSeconds
+              })
           case "endpoint"
               attributes(tag, ["path", "module", "handler", "auth", "policy", "reauthSeconds"])
               leaf(tag)

@@ -1,7 +1,7 @@
 # Lango Server
 
 A JSON HTTP server written in Lango. Its public package API contains the `Server`
-and `Builder` classes. Application handlers are exported functions identified by
+and `Builder` classes, an HTTP-free `Executor`, and configuration readers for internal jobs. Application handlers are exported functions identified by
 module and function names. Each request runs in one worker; worker setup stays
 inside the server.
 
@@ -272,11 +272,15 @@ createServer(root, signingKey)
 ```
 
 `Builder(root)` defaults to the current directory. `configure`, `addMiddleware`, `endpoint`,
-`include`, and `event` return the Builder. `group` returns a group supporting
-`endpoint`, nested `group`, and `include`; retain the Builder for `build()`.
+`job`, `include`, and `event` return the Builder. `group` returns a group supporting
+`endpoint`, `job`, nested `group`, and `include`; retain the Builder for `build()`.
 The built Server snapshots definitions; later Builder changes do not affect it.
 `new server/Server(directory)` is the XML equivalent. Routes, Endpoint, worker
 classes, and token implementation classes are internal package details.
+
+Internal `<job>` targets are separate from HTTP endpoints and do not become
+public routes. See [internal job configuration](docs/jobs.md) for XML, Builder
+support, and the `readDatabaseConfiguration` / `readJobRoutes` library functions.
 
 ## Route middleware
 

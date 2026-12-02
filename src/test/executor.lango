@@ -1,0 +1,419 @@
+import js "@lango-project/lango-server" as api
+import "../database"
+    class Database
+import js "node:fs" as fs
+import js "node:path" as path
+import js "node:assert/strict" as check
+import js global process
+import js global Promise
+import js global Object
+import js global Date
+
+makeFixture()
+    dir = fs/mkdtempSync(path/resolve(".test-output", "executor-"))
+    fs/writeFileSync(path/join(dir, "package.json"), to_json({
+        name: "@test/executor"
+        type: "module"
+    }))
+    scope = path/join(dir, "node_modules", "@lango-project")
+    fs/mkdirSync(scope, {
+        recursive: true
+    })
+    fs/symlinkSync(process.cwd(), path/join(scope, "lango-server"), "dir")
+    module = path/resolve(".test-output/execution_handlers.mjs")
+    xml = <routes>
+        <job path="/reports/create" module="${module}" handler="handle" queue="reports" policy="reports"/>
+        <job path="/reports/fresh" module="${module}" handler="handle" queue="reports" policy="reports" reauthSeconds="60"/>
+    </routes>
+    fs/writeFileSync(path/join(dir, "routes.xml"), "${xml}")
+    xml = <deploy><database type="sqlite" file="execution.sqlite"/></deploy>
+    fs/writeFileSync(path/join(dir, "deploy.xml"), "${xml}")
+    database = new Database({
+        type: "sqlite"
+        file: path/join(dir, "execution.sqlite")
+        busyTimeoutMs: 500
+    }, dir)
+    return {
+        root: dir
+        database: database
+        stamp: Date/now()
+    }
+
+initialize(fixture)
+    context db = fixture.database.scope()
+    principals = SQL
+        create table execution_principals (
+            client_id text primary key, user_id text, grant_id text,
+            policies text not null, authenticated_at integer,
+            banned integer not null default 0, broken integer not null default 0
+        )
+    principals.execute()
+    results = SQL
+        create table execution_results (id text primary key)
+    results.execute()
+    insert = SQL
+        insert into execution_principals (client_id, user_id, grant_id, policies, authenticated_at)
+        values ('client-a', 'alice', 'grant-a', '["reports"]', :stamp)
+    insert.stamp = fixture.stamp
+    insert.execute()
+    db.finish()
+    return null
+
+withExecutor(run, extra = null)
+    fixture = makeFixture()
+    settings = {
+        identity: {
+            module: path/resolve(".test-output/execution_handlers.mjs")
+            handler: "identity"
+        }
+        workers: 1
+        timeoutMs: 5000
+        startupTimeoutMs: 5000
+        shutdownTimeoutMs: 1000
+    }
+    if extra != null
+        Object/assign(settings, extra)
+    executor = new api/Executor(fixture.root, settings)
+    return chain fixture.database.open()
+      then(ignored)
+        capture fixture
+        capture executor
+        initialize(fixture)
+        return executor.start()
+      then(ignored)
+        capture run
+        capture fixture
+        capture executor
+        return run(executor, fixture)
+      finally
+        capture executor
+        return executor.close()
+      finally
+        capture fixture
+        capture fs
+        fixture.database.close()
+        fs/rmSync(fixture.root, {
+            recursive: true
+            force: true
+        })
+
+task(action, id = "job-a")
+    return {
+        id: id
+        path: "/reports/create"
+        input: {
+            action: action
+            id: id
+        }
+        source: {
+            kind: "user"
+            clientId: "client-a"
+            userId: "alice"
+            grantId: "grant-a"
+        }
+    }
+
+failure(pending, code, permanent)
+    return chain pending
+      then(output)
+        throw "Expected execution to fail"
+      catch(error)
+        capture code
+        capture permanent
+        assert error.code == code
+        assert error.permanent == permanent
+        return null
+
+update(fixture, field, value)
+    context db = fixture.database.scope()
+    try
+        query = null
+        switch field
+          case "ban"
+              query = SQL
+                  update execution_principals set banned = :value where client_id = 'client-a'
+          case "broken"
+              query = SQL
+                  update execution_principals set broken = :value where client_id = 'client-a'
+          case "policies"
+              query = SQL
+                  update execution_principals set policies = :value where client_id = 'client-a'
+          case "stamp"
+              query = SQL
+                  update execution_principals set authenticated_at = :value where client_id = 'client-a'
+          else
+              throw "Unknown test update"
+        query.value = value
+        query.execute()
+    finally
+        db.finish()
+    return null
+
+count(fixture, id)
+    context db = fixture.database.scope()
+    try
+        query = SQL
+            select count(*) as total from execution_results where id = :id
+        query.id = id
+        query.execute()
+        query.next()
+        return query.total
+    finally
+        db.finish()
+
+test "HTTP-free execution prepares isolated job, token, SQL and callback contexts"
+    run = (executor, fixture)
+        return chain executor.execute(task("inspect"))
+          then(result)
+            capture fixture
+            capture executor
+            capture check
+            assert result.id == "job-a"
+            assert result.path == "/reports/create"
+            assert result.queue == "reports"
+            assert result.userId == "alice"
+            assert result.authenticatedAt == fixture.stamp
+            assert result.attempt == 1
+            assert result.total == 1
+            check/deepStrictEqual(result.policies, ["reports"])
+            next = task("inspect", "system-job")
+            next.source = {
+                kind: "system"
+                identity: "job_user"
+            }
+            next.attempt = 2
+            return executor.execute(next)
+          then(result)
+            capture executor
+            assert result.profile == "job_user"
+            assert result.userId == null
+            assert result.attempt == 2
+            return executor.execute(task("inspect", "user-again"))
+          then(result)
+            assert result.userId == "alice"
+            assert result.profile == null
+            assert result.id == "user-again"
+    return withExecutor(run)
+
+test "each attempt checks live identity, current policies and real password freshness"
+    run = (executor, fixture)
+        update(fixture, "ban", 1)
+        return chain failure(executor.execute(task("inspect")), "IdentityRejected", true)
+          then(ignored)
+            capture fixture
+            capture executor
+            update(fixture, "ban", 0)
+            update(fixture, "policies", "[]")
+            return failure(executor.execute(task("inspect")), "Forbidden", true)
+          then(ignored)
+            capture fixture
+            capture executor
+            update(fixture, "policies", "[\"reports\"]")
+            update(fixture, "stamp", 1)
+            next = task("inspect")
+            next.path = "/reports/fresh"
+            return failure(executor.execute(next), "ReauthenticationRequired", true)
+          then(ignored)
+            capture fixture
+            capture executor
+            update(fixture, "broken", 1)
+            return failure(executor.execute(task("inspect")), "ExecutionFailed", false)
+          then(ignored)
+            capture fixture
+            capture executor
+            update(fixture, "broken", 0)
+            next = task("inspect")
+            next.source.userId = "bob"
+            return failure(executor.execute(next), "IdentityChanged", true)
+    return withExecutor(run)
+
+test "controlled rejection, ordinary errors and unclosed transactions roll back without HTTP conversion"
+    run = (executor, fixture)
+        return chain failure(executor.execute(task("reject", "rejected")), "InvalidReport", true)
+          then(ignored)
+            capture fixture
+            capture executor
+            assert count(fixture, "rejected") == 0
+            return failure(executor.execute(task("throw", "thrown")), "ExecutionFailed", false)
+          then(ignored)
+            capture fixture
+            capture executor
+            assert count(fixture, "thrown") == 0
+            return failure(executor.execute(task("unclosed", "unclosed")), "ExecutionFailed", false)
+          then(ignored)
+            capture fixture
+            capture executor
+            assert count(fixture, "unclosed") == 0
+            return executor.execute(task("write", "committed"))
+          then(result)
+            capture fixture
+            capture executor
+            assert result
+            assert count(fixture, "committed") == 1
+            return executor.execute(task("status"))
+          then(result)
+            capture executor
+            assert result.status == 401
+            return executor.execute(task("false"))
+          then(result)
+            capture executor
+            assert result == false
+            return executor.execute(task("null"))
+          then(result)
+            assert result == null
+    return withExecutor(run)
+
+test "attempt deadlines terminate blocking code, roll back pending writes and recover the pool"
+    run = (executor, fixture)
+        return chain failure(executor.execute(task("block", "blocked")), "ExecutionTimeout", false)
+          then(ignored)
+            capture fixture
+            capture executor
+            assert count(fixture, "blocked") == 0
+            return executor.execute(task("inspect", "recovered"))
+          then(result)
+            assert result.id == "recovered"
+    return withExecutor(run, {
+        timeoutMs: 300
+    })
+
+test "readonly execution identity, missing HTTP contexts and invalid output remain failures"
+    run = (executor, fixture)
+        return chain failure(executor.execute(task("mutateToken")), "ExecutionFailed", false)
+          then(ignored)
+            capture executor
+            return failure(executor.execute(task("httpContext")), "ExecutionFailed", false)
+          then(ignored)
+            capture executor
+            return failure(executor.execute(task("circular")), "ExecutionFailed", false)
+    return withExecutor(run)
+
+test "unregistered targets and client-supplied execution controls are rejected before dispatch"
+    run = (executor, fixture)
+        capture check
+        next = task("write", "invalid")
+        next.path = "/unregistered"
+        return chain check/rejects(executor.execute(next))
+          then(ignored)
+            capture executor
+            capture check
+            next = task("write", "invalid")
+            next.module = "node:fs"
+            return check/rejects(executor.execute(next))
+          then(ignored)
+            capture executor
+            capture check
+            next = task("write", "invalid")
+            next.source.identity = "job_user"
+            return check/rejects(executor.execute(next))
+          then(ignored)
+            capture executor
+            capture check
+            next = task("write", "invalid")
+            next.source.cookie = "must-never-be-accepted"
+            return check/rejects(executor.execute(next))
+          then(ignored)
+            capture fixture
+            capture executor
+            assert count(fixture, "invalid") == 0
+            next = task("inspect")
+            next.source = {
+                kind: "system"
+                identity: "unknown"
+            }
+            return failure(executor.execute(next), "IdentityRejected", true)
+    return withExecutor(run)
+
+test "worker crashes roll back SQL and a replacement worker reloads identity and targets"
+    run = (executor, fixture)
+        capture check
+        return chain check/rejects(executor.execute(task("crash", "crashed")))
+          then(ignored)
+            capture executor
+            capture fixture
+            assert count(fixture, "crashed") == 0
+            return executor.execute(task("inspect", "after-crash"))
+          then(result)
+            assert result.id == "after-crash"
+            assert result.userId == "alice"
+    return withExecutor(run)
+
+test "close drains accepted execution and refuses new work without restarting"
+    run = (executor, fixture)
+        pending = executor.execute(task("inspect"))
+        return chain Promise/all([pending, executor.close()])
+          then(results)
+            capture executor
+            capture check
+            result = results[0]
+            assert result.id == "job-a"
+            return check/rejects(executor.execute(task("inspect")))
+          then(ignored)
+            capture executor
+            capture check
+            return check/rejects(executor.start())
+    return withExecutor(run)
+
+test "missing identity exports fail preparation and close stays safe"
+    fixture = makeFixture()
+    executor = new api/Executor(fixture.root, {
+        identity: {
+            module: path/resolve(".test-output/execution_handlers.mjs")
+            handler: "missingIdentity"
+        }
+        workers: 1
+        startupTimeoutMs: 3000
+    })
+    return chain check/rejects(executor.start())
+      finally
+        capture executor
+        return executor.close()
+      finally
+        capture fixture
+        capture fs
+        fs/rmSync(fixture.root, {
+            recursive: true
+            force: true
+        })
+
+test "a shutdown deadline rejects interrupted work and releases its pending transaction"
+    fixture = makeFixture()
+    executor = new api/Executor(fixture.root, {
+        identity: {
+            module: path/resolve(".test-output/execution_handlers.mjs")
+            handler: "identity"
+        }
+        workers: 1
+        timeoutMs: 5000
+        shutdownTimeoutMs: 200
+    })
+    return chain fixture.database.open()
+      then(ignored)
+        capture fixture
+        capture executor
+        initialize(fixture)
+        return executor.start()
+      then(ignored)
+        capture executor
+        pending = executor.execute(task("block", "shutdown"))
+        return Promise/allSettled([pending, executor.close()])
+      then(results)
+        capture fixture
+        first = results[0]
+        second = results[1]
+        assert first.status == "rejected"
+        assert second.status == "rejected"
+        assert count(fixture, "shutdown") == 0
+      finally
+        capture executor
+        return chain executor.close()
+          catch(error)
+            return null
+      finally
+        capture fixture
+        capture fs
+        fixture.database.close()
+        fs/rmSync(fixture.root, {
+            recursive: true
+            force: true
+        })

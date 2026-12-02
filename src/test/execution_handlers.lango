@@ -1,0 +1,112 @@
+import js global Promise
+import js global process
+
+export identity(input)
+export handle(input)
+
+identity(input)
+    source = input.source
+    if source.kind == "system"
+        if source.identity != "job_user"
+            return null
+        return {
+            identity: "job_user"
+            policies: ["reports"]
+        }
+    query = SQL
+        select user_id, grant_id, policies, authenticated_at, banned, broken
+        from execution_principals where client_id = :clientId
+    query.clientId = source.clientId
+    query.execute()
+    if !query.next() or query.banned == 1
+        return null
+    if query.broken == 1
+        throw "Identity database temporarily unavailable"
+    return {
+        clientId: source.clientId
+        userId: query.user_id
+        grantId: query.grant_id
+        authenticatedAt: query.authenticated_at
+        policies: from_json(query.policies)
+    }
+
+handle(input)
+    context token
+    context job
+    switch input.action
+      case "inspect"
+          return chain Promise/resolve(null)
+            then(ignored)
+              context log
+              log.debug("Inspecting execution")
+              query = SQL
+                  select count(*) as total from execution_principals
+              query.execute()
+              query.next()
+              return {
+                  id: job.id?
+                  path: job.path?
+                  queue: job.queue?
+                  attempt: job.attempt?
+                  source: job.source?
+                  userId: token.get("userId")
+                  profile: token.get("identity")
+                  authenticatedAt: token.get("authenticatedAt")
+                  policies: token.policies?
+                  total: query.total
+              }
+      case "null"
+          return null
+      case "false"
+          return false
+      case "status"
+          return {
+              status: 401
+              error: "ThisIsApplicationData"
+          }
+      case "write"
+          start_trans()
+          insert(input.id)
+          commit_trans()
+          return true
+      case "reject"
+          start_trans()
+          insert(input.id)
+          job.reject("InvalidReport")
+      case "throw"
+          start_trans()
+          insert(input.id)
+          throw "Temporary handler failure"
+      case "unclosed"
+          start_trans()
+          insert(input.id)
+          return true
+      case "block"
+          start_trans()
+          insert(input.id)
+          loop
+              busy = 1
+      case "crash"
+          start_trans()
+          insert(input.id)
+          process.exit(1)
+          return null
+      case "mutateToken"
+          token.addPolicy("admin")
+          return true
+      case "httpContext"
+          context response
+          return response.status(401)
+      case "circular"
+          item = {}
+          item.self = item
+          return item
+      else
+          throw "Unknown test action"
+
+insert(id)
+    statement = SQL
+        insert into execution_results (id) values (:id)
+    statement.id = id
+    statement.execute()
+    return null

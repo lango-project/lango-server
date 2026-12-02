@@ -1,0 +1,39 @@
+import "./execution_failure"
+    class ExecutionFailure
+import js global Object
+
+export class JobContext(task, route)
+    properties
+        id?
+        path?
+        queue?
+        attempt?
+        source?
+    methods
+        reject(code)
+
+JobContext(task, route)
+    @id = task.id
+    @path = route.path
+    @queue = route.queue
+    @attempt = task.attempt
+    @source = from_json(to_json(task.source))
+    Object/freeze(@this)
+
+JobContext:id?
+    return @id
+
+JobContext:path?
+    return @path
+
+JobContext:queue?
+    return @queue
+
+JobContext:attempt?
+    return @attempt
+
+JobContext:source?
+    return from_json(to_json(@source))
+
+JobContext:reject(code)
+    throw new ExecutionFailure(code)

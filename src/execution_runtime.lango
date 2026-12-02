@@ -1,0 +1,133 @@
+import "./module_loader"
+    class ModuleLoader
+import "./database"
+    class Database
+import "./execution_identity"
+    executionSource(source)
+    executionToken(identity, source, route)
+import "./execution_failure"
+    class ExecutionFailure
+import "./job_context"
+    class JobContext
+import "./execution_log"
+    class ExecutionLog
+import "./error_details"
+    errorDetails(error)
+import js global Promise
+import js global Object
+
+export class ExecutionRuntime(definition)
+    methods
+        preload()
+        execute(task)
+        close()
+
+ExecutionRuntime(definition)
+    @definition = definition
+    @loader = new ModuleLoader()
+    @database = new Database(definition.database, definition.root)
+    @handlers = Object/create(null)
+    @identity = null
+    @queueFactory = null
+
+ExecutionRuntime:preload()
+    pending = @database.open()
+    for @definition.targets as route
+        pending = prepare(pending, route)
+    return chain pending
+      then(ignored)
+        return @loader.target(@definition.identity)
+      then(handler)
+        @identity = handler
+        if @definition.queueProvider != null
+            return @loader.target(@definition.queueProvider)
+        return null
+      then(factory)
+        @queueFactory = factory
+        return null
+      catch(error)
+        close()
+        throw error
+
+ExecutionRuntime:prepare(pending, route)
+    return chain pending
+      then(ignored)
+        capture route
+        return @loader.target(route)
+      then(handler)
+        capture route
+        @handlers[route.path] = handler
+        return null
+
+ExecutionRuntime:execute(task)
+    context db = @database.scope()
+    context log
+    route = null
+    for @definition.targets as target
+        if target.path == task.path
+            route = target
+    if route == null
+        if db != null
+            db.finish()
+        throw "Unregistered execution path"
+    context job = new JobContext(task, route)
+    sink = log
+    context log = new ExecutionLog(sink, job)
+    return chain Promise/resolve(null)
+      then(ignored)
+        capture task
+        capture route
+        source = executionSource(task.source)
+        Object/freeze(source)
+        target = Object/freeze({
+            path: route.path
+            queue: route.queue
+            policy: route.policy
+            reauthSeconds: route.reauthSeconds
+        })
+        handler = @identity
+        return handler({
+            source: source
+            route: target
+        })
+      then(identity)
+        capture task
+        capture route
+        context token = executionToken(identity, task.source, route)
+        sender = null
+        if @queueFactory != null
+            factory = @queueFactory
+            sender = factory(@definition.queueProvider.options)
+        context queue = sender
+        handler = @handlers[route.path]
+        return handler(task.input)
+      then(output)
+        body = to_json(output)
+        if !is_string(body)
+            throw "Execution output is not JSON serializable"
+        if db != null and db.finish()
+            throw "UnclosedTransaction"
+        return {
+            ok: true
+            output: from_json(body)
+        }
+      catch(error)
+        capture ExecutionFailure
+        permanent = is_kindof(error, ExecutionFailure)
+        code = "ExecutionFailed"
+        if permanent
+            code = error.code?
+        log.err("code=${code}: ${errorDetails(error)}")
+        return {
+            ok: false
+            code: code
+            permanent: permanent
+            message: errorDetails(error)
+        }
+      finally
+        if db != null
+            db.finish()
+
+ExecutionRuntime:close()
+    @database.close()
+    return null

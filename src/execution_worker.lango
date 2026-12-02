@@ -1,0 +1,32 @@
+import "./execution_runtime"
+    class ExecutionRuntime
+import js "node:worker_threads" as threads
+import js global process
+
+export global execute
+
+global runtime = new ExecutionRuntime(threads.workerData)
+global execute = initialize()
+
+initialize()
+    global runtime
+    process.setSourceMapsEnabled(true)
+    process.once("exit", ()
+        global runtime
+        runtime.close()
+    )
+    return chain runtime.preload()
+      then(ignored)
+        capture threads
+        threads/parentPort/postMessage({
+            kind: "ready"
+            threadId: threads.threadId
+        })
+        return workerHandler()
+
+workerHandler()
+    return run
+
+run(task)
+    global runtime
+    return runtime.execute(task)

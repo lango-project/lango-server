@@ -1,0 +1,30 @@
+import js "node:module" as modules
+import js "node:path" as path
+
+export queueProvider(root, spec)
+
+queueProvider(root, spec)
+    if spec == null
+        return null
+    if !is_object(spec) or is_array(spec)
+        throw "Queue provider must be a map"
+    allowed = ["module", "handler", "options"]
+    for spec as key: value
+        if !allowed.includes(key)
+            throw "Unknown queue provider option: ${key}"
+    if !is_string(spec.module) or spec.module == "" or spec.module.startsWith("node:") or !is_string(spec.handler) or spec.handler == ""
+        throw "Queue provider requires a module and exported handler"
+    settings = spec.options
+    if settings == null
+        settings = {}
+    if !is_object(settings) or is_array(settings)
+        throw "Queue provider options must be a map"
+    resolver = modules/createRequire(path/join(root, "package.json"))
+    file = resolver.resolve(spec.module)
+    if !path/isAbsolute(file)
+        throw "Queue provider must resolve to an application file"
+    return {
+        module: file
+        handler: spec.handler
+        options: from_json(to_json(settings))
+    }

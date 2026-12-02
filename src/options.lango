@@ -20,6 +20,7 @@ export contains(items, value)
 export options(root, supplied = null)
 export deployment(directory)
 export attributes(tag, allowed)
+export readDeployment(directory)
 
 attributes(tag, allowed)
     for tag.attributes() as key: value
@@ -97,6 +98,9 @@ options(root, supplied = null)
     return result
 
 deployment(directory)
+    return options(directory, readDeployment(directory))
+
+readDeployment(directory)
     file = path/join(directory, "deploy.xml")
     root = xml2obj(fs/readFileSync(file, "utf8"))
     if root.tag() != "deploy"
@@ -171,7 +175,7 @@ deployment(directory)
                                   settings[key] = value == "true"
                                 else
                                     settings[key] = Number(value)
-    return options(directory, settings)
+    return settings
 
 contains(items, value)
     return items.includes(value)

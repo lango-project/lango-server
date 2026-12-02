@@ -1,5 +1,11 @@
 import js "pg" as pg
 import js "node:worker_threads" as threads
+import js "node:module" as modules
+import js "node:path" as path
+import "./module_loader"
+    class ModuleLoader
+import "./error_details"
+    errorDetails(error)
 import js global Atomics
 import js global Math
 import js global Number
@@ -7,6 +13,7 @@ import js global Promise
 
 
 global state = initialState()
+global loader = new ModuleLoader()
 global installed = install()
 
 install()
@@ -20,12 +27,19 @@ install()
             reply(result)
             return null
           catch(error)
+            capture task
             global state
-            if state.transaction != null
+            sqlError = is_string(error.code) and error.code.length == 5
+            if state.transaction != null and (task.action != "invoke" or sqlError or state.dead)
                 state.transaction = "failed"
-            if error.code == null or error.code.length != 5 or error.code.startsWith("08")
+            if task.action != "invoke" and !sqlError
+                state.dead = true
+            if sqlError and error.code.startsWith("08")
                 state.dead = true
             position = null
+            detail = null
+            if task.action == "invoke" and !sqlError
+                detail = errorDetails(error)
             if error.position != null
                 position = Number/parseInt(error.position, 10)
             reply({
@@ -33,6 +47,7 @@ install()
                 dead: state.dead
                 code: error.code
                 position: position
+                detail: detail
                 state: state.transaction
             })
             return null
@@ -80,6 +95,8 @@ execute(task)
                 case "MERGE"
                     changes = result.rowCount
               return success(result.rows, changes)
+      case "invoke"
+          return invoke(task)
       case "close"
           return chain state.client.end()
             then(ignored)
@@ -87,7 +104,40 @@ execute(task)
       else
           throw "Unknown PostgreSQL operation"
 
-success(rows, changes)
+invoke(task)
+    global state
+    global loader
+    spec = task.spec
+    if spec == null or !is_string(spec.module) or spec.module.startsWith("node:") or !is_string(spec.handler)
+        throw "Database extension requires an application module and exported handler"
+    resolver = modules/createRequire(path/join(threads.workerData.root, "package.json"))
+    file = resolver.resolve(spec.module)
+    if !path/isAbsolute(file)
+        throw "Database extension must resolve to an application file"
+    return chain loader.target({
+        module: file
+        handler: spec.handler
+    })
+      then(handler)
+        capture task
+        global state
+        client = state.client
+        executeSql = (sql, parameters)
+            capture client
+            return chain client.query(sql, parameters)
+              catch(error)
+                global state
+                if state.transaction != null
+                    state.transaction = "failed"
+                throw error
+        adapter = {
+            executeSql: executeSql
+        }
+        return handler(adapter, task.input)
+      then(value)
+        return success([], null, value)
+
+success(rows, changes, value = null)
     global state
     return {
         failed: false
@@ -96,6 +146,7 @@ success(rows, changes)
         rows: rows
         changes: changes
         lastInsertRowid: null
+        value: value
     }
 
 reply(result)

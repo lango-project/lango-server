@@ -51,6 +51,7 @@ Server(path, definition = null)
         definition = {
             settings: deployment(directory)
             routes: routes.definitions()
+            jobs: routes.jobs()
             events: routes.events()
             middlewares: routes.middlewares()
         }
@@ -59,6 +60,8 @@ Server(path, definition = null)
     @definition = from_json(to_json(definition))
     settings = @definition.settings
     resolvePolicies(@definition.routes, settings.policies)
+    if @definition.jobs != null
+        resolvePolicies(@definition.jobs, settings.policies)
     @broker = new LongpollBroker(@definition.settings, @definition.routes)
     @polls = Object/create(null)
     @state = "new"

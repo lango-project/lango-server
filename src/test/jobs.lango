@@ -1,0 +1,200 @@
+import "../routes"
+    class Routes
+import "../group"
+    class Group
+import "../job_configuration"
+    readDatabaseConfiguration(directory)
+    readJobRoutes(directory)
+import js "@lango-project/lango-server" as api
+import js "node:fs" as fs
+import js "node:path" as path
+import js "node:assert/strict" as check
+import js global process
+import js global fetch
+
+fixture()
+    dir = fs/mkdtempSync(path/resolve(".test-output", "jobs-"))
+    fs/writeFileSync(path/join(dir, "package.json"), "{}")
+    fs/writeFileSync(path/join(dir, "handler.mjs"), "")
+    return dir
+
+remove(dir)
+    fs/rmSync(dir, {
+        recursive: true
+        force: true
+    })
+    return null
+
+test "job XML is isolated from HTTP routes and shares group and include resolution"
+    dir = fixture()
+    try
+        xml = <routes>
+            <endpoint path="/report" module="./handler.mjs" handler="enqueue" policy="anonymous"/>
+            <group path="/reports" module="./handler.mjs" policy="admin" reauthSeconds="60">
+                <job path="/create" handler="run" queue="reports"/>
+            </group>
+            <include module="included-jobs" path="/included"/>
+        </routes>
+        fs/writeFileSync(path/join(dir, "routes.xml"), "${xml}")
+        included = path/join(dir, "node_modules", "included-jobs")
+        fs/mkdirSync(included, {
+            recursive: true
+        })
+        fs/writeFileSync(path/join(included, "package.json"), to_json({
+            exports: {
+                "./routes.xml": "./routes.xml"
+            }
+        }))
+        fs/writeFileSync(path/join(included, "handler.mjs"), "")
+        xml = <routes><job path="/run" module="./handler.mjs" handler="run" queue="included" policy="anonymous"/></routes>
+        fs/writeFileSync(path/join(included, "routes.xml"), "${xml}")
+        routes = new Routes(dir)
+        routes.xml(path/join(dir, "routes.xml"))
+        assert routes.definitions().length == 1
+        jobs = routes.jobs()
+        assert jobs.length == 2
+        assert jobs[0].path == "/reports/create"
+        assert jobs[0].policy == "admin"
+        assert jobs[0].reauthSeconds == 60
+        assert jobs[1].module == path/join(included, "handler.mjs")
+        assert jobs[1].path == "/included/run"
+        first = jobs[0]
+        first.queue = "changed"
+        assert routes.jobs()[0].queue == "reports"
+    finally
+        remove(dir)
+
+test "job targets require exact unique paths and a queue and reject unknown attributes"
+    dir = fixture()
+    try
+        for ["", "/reports/*", "/reports/{id}"] as route
+            spec = {
+                path: route
+                module: "./handler.mjs"
+                handler: "run"
+                queue: "reports"
+            }
+            action = ()
+                capture dir
+                capture spec
+                routes = new Routes(dir)
+                routes.job(spec)
+            check/throws(action)
+        xmls = [
+            <routes><job path="/run" module="./handler.mjs" handler="run"/></routes>,
+            <routes><job path="/run" module="./handler.mjs" handler="run" queue="reports" typo="true"/></routes>,
+            <routes><job path="/run" module="./handler.mjs" handler="run" queue="reports"><data/></job></routes>,
+            <routes><job path="/run" module="./handler.mjs" handler="run" queue="reports"/><job path="/run" module="./handler.mjs" handler="run" queue="other"/></routes>
+        ]
+        for xmls as xml
+            fs/writeFileSync(path/join(dir, "routes.xml"), "${xml}")
+            action = ()
+                capture dir
+                capture path
+                routes = new Routes(dir)
+                routes.xml(path/join(dir, "routes.xml"))
+            check/throws(action)
+    finally
+        remove(dir)
+
+test "worker configuration reuses PostgreSQL and route policy settings without HTTP or JWT startup"
+    dir = fixture()
+    process.env.LANGO_JOB_CONFIG_TEST_DB = "postgresql://localhost/configuration-only"
+    try
+        xml = <deploy>
+            <database type="postgresql" connectionEnv="LANGO_JOB_CONFIG_TEST_DB" queryTimeoutMs="250"/>
+            <policies reauthSeconds="90"><policy name="admin"/></policies>
+        </deploy>
+        fs/writeFileSync(path/join(dir, "deploy.xml"), "${xml}")
+        xml = <routes><job path="/run" module="./handler.mjs" handler="run" queue="reports" policy="admin"/></routes>
+        fs/writeFileSync(path/join(dir, "routes.xml"), "${xml}")
+        config = readDatabaseConfiguration(dir)
+        assert config.type == "postgresql"
+        assert config.connection == process.env.LANGO_JOB_CONFIG_TEST_DB
+        assert config.queryTimeoutMs == 250
+        assert readJobRoutes(dir)[0].reauthSeconds == 90
+        xml = <routes><job path="/run" module="./handler.mjs" handler="run" queue="reports" policy="unknown"/></routes>
+        fs/writeFileSync(path/join(dir, "routes.xml"), "${xml}")
+        action = ()
+            capture dir
+            readJobRoutes(dir)
+        check/throws(action)
+    finally
+        remove(dir)
+
+test "builder and group job declarations cannot be invoked over HTTP"
+    builder = new api/Builder(process.cwd())
+    builder.configure({
+        key: "01234567890123456789012345678901"
+        port: 0
+        workers: 1
+    })
+    group = builder.group({
+        path: "/reports"
+        module: path/resolve(".test-output/handlers.mjs")
+        policy: "anonymous"
+    })
+    group.job({
+        path: "/create"
+        handler: "echo"
+        queue: "reports"
+    })
+    builder.job({
+        path: "/run"
+        module: path/resolve(".test-output/handlers.mjs")
+        handler: "echo"
+        queue: "reports"
+        policy: "anonymous"
+    })
+    server = builder.build()
+    return chain server.start()
+      then(address)
+        return chain fetch("http://127.0.0.1:${address.port}/reports/create", {
+            method: "POST"
+            headers: {
+                "content-type": "application/json"
+            }
+            body: "{}"
+        })
+          then(res)
+            assert res.status == 404
+            return res.text()
+      finally
+        capture server
+        return server.close()
+
+test "Builder job policies reject unknown names before worker startup"
+    builder = new api/Builder(process.cwd())
+    builder.configure({
+        key: "01234567890123456789012345678901"
+        policies: {
+            items: [
+                {
+                    name: "login"
+                    reauthSeconds: 60
+                }
+            ]
+        }
+    })
+    builder.job({
+        path: "/run"
+        module: path/resolve(".test-output/handlers.mjs")
+        handler: "echo"
+        queue: "reports"
+        policy: "unknown"
+    })
+    action = ()
+        capture builder
+        builder.build()
+    check/throws(action)
+
+test "the job element cannot be overridden by a custom HTTP middleware"
+    routes = new Routes(process.cwd())
+    action = ()
+        capture routes
+        capture path
+        routes.addMiddleware("job", {
+            module: path/resolve(".test-output/handlers.mjs")
+            handler: "echo"
+        })
+    check/throws(action)

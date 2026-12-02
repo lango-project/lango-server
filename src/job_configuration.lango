@@ -1,0 +1,29 @@
+import "./options"
+    readDeployment(directory)
+import "./database_options"
+    databaseOptions(root, spec, workers)
+import "./routes"
+    class Routes
+import "./policy"
+    policyRegistry(spec)
+    resolvePolicies(routes, registry)
+import js "node:path" as path
+import js global Number
+
+export readDatabaseConfiguration(directory)
+export readJobRoutes(directory)
+
+readDatabaseConfiguration(directory)
+    root = path/resolve(directory)
+    settings = readDeployment(root)
+    workers = 2
+    if settings.workers != null
+        workers = Number(settings.workers)
+    return databaseOptions(root, settings.database, workers)
+
+readJobRoutes(directory)
+    root = path/resolve(directory)
+    settings = readDeployment(root)
+    routes = new Routes(root)
+    routes.xml(path/join(root, "routes.xml"))
+    return resolvePolicies(routes.jobs(), policyRegistry(settings.policies))

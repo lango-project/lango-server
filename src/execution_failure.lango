@@ -1,0 +1,14 @@
+import js global RegExp
+
+export class ExecutionFailure(code)
+    properties
+        code?
+
+ExecutionFailure(code)
+    pattern = new RegExp("^[A-Za-z][A-Za-z0-9_]{0,63}$")
+    if !is_string(code) or !pattern.test(code)
+        throw "Execution rejection requires an error code"
+    @code = code
+
+ExecutionFailure:code?
+    return @code

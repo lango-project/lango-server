@@ -1,0 +1,25 @@
+import js global Object
+import js global Promise
+
+export class ModuleLoader()
+    methods
+        target(spec)
+
+ModuleLoader()
+    @modules = Object/create(null)
+
+ModuleLoader:target(spec)
+    file = spec.module
+    if Object/hasOwn(@modules, file)
+        return Promise/resolve(exported(@modules[file], spec.handler))
+    return chain import_module(file)
+      then(mod)
+        capture file
+        capture spec
+        @modules[file] = mod
+        return exported(mod, spec.handler)
+
+exported(mod, name)
+    if !Object/hasOwn(mod, name) or !is_kindof(mod[name], Function)
+        throw "Handler is not exported: ${name}"
+    return mod[name]

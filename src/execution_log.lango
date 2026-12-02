@@ -1,0 +1,28 @@
+export class ExecutionLog(sink, job)
+    properties
+        verbose?
+    methods
+        debug(message)
+        info(message)
+        warn(message)
+        err(message)
+
+ExecutionLog(sink, job)
+    @sink = sink
+    source = job.source?
+    @prefix = "[jobId=${job.id?}] path=${job.path?} queue=${job.queue?} attempt=${job.attempt?} clientId=${source.clientId} userId=${source.userId} grantId=${source.grantId} identity=${source.identity}"
+
+ExecutionLog:verbose?
+    return @sink.verbose?
+
+ExecutionLog:debug(message)
+    return @sink.debug("${@prefix} ${message}")
+
+ExecutionLog:info(message)
+    return @sink.info("${@prefix} ${message}")
+
+ExecutionLog:warn(message)
+    return @sink.warn("${@prefix} ${message}")
+
+ExecutionLog:err(message)
+    return @sink.err("${@prefix} ${message}")

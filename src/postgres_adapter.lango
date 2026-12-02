@@ -13,6 +13,7 @@ export class PostgresAdapter(mod, settings, root)
         parameterStyle
     methods
         execute(sql, parameters)
+        invoke(spec, input)
         begin()
         commit()
         rollback()
@@ -34,6 +35,7 @@ PostgresAdapter(mod, settings, root)
     entry = resolver.resolve("@lango-project/lango-server")
     @worker = Reflect/construct(mod.Worker, [path/join(path/dirname(entry), "postgres_worker.mjs"), {
         workerData: {
+            root: root
             settings: settings
             port: channel.port2
             signal: @signal
@@ -73,6 +75,8 @@ PostgresAdapter:exchange(task, timeout)
     if result.failed
         @broken = result.dead
         error = new Error("PostgreSQL query failed")
+        if result.detail != null
+            error = new Error("PostgreSQL extension failed: ${result.detail}")
         error.code = result.code
         error.position = result.position
         error.transactionUnusable = @state == "failed"
@@ -85,6 +89,14 @@ PostgresAdapter:execute(sql, parameters)
         sql: sql
         parameters: parameters
     }, @timeout)
+
+PostgresAdapter:invoke(spec, input)
+    result = exchange({
+        action: "invoke"
+        spec: spec
+        input: input
+    }, @timeout)
+    return result.value
 
 PostgresAdapter:begin()
     if @depth == 0 and @state == null

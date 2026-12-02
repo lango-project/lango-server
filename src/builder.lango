@@ -8,12 +8,16 @@ import "./options"
     options(root, supplied = null)
 import "./server"
     class Server
+import "./queue_provider"
+    queueProvider(root, spec)
 
 export class Builder(root = null)
     methods
         configure(settings)
         addMiddleware(name, spec)
+        provideQueue(spec)
         endpoint(spec)
+        job(spec)
         longpoll(spec)
         group(spec)
         include(spec)
@@ -25,6 +29,7 @@ Builder(root = null)
         root = process.cwd()
     @root = path/resolve(root)
     @settings = {}
+    @queueProvider = null
     @routes = new Routes(@root)
 
 Builder:configure(settings)
@@ -36,8 +41,18 @@ Builder:addMiddleware(name, spec)
     @routes.addMiddleware(name, spec)
     return @this
 
+Builder:provideQueue(spec)
+    if @queueProvider != null
+        throw "Queue provider is already configured"
+    @queueProvider = queueProvider(@root, spec)
+    return @this
+
 Builder:endpoint(spec)
     @routes.endpoint(spec)
+    return @this
+
+Builder:job(spec)
+    @routes.job(spec)
     return @this
 
 Builder:longpoll(spec)
@@ -59,6 +74,8 @@ Builder:build()
     return new Server(null, {
         settings: options(@root, @settings)
         routes: @routes.definitions()
+        jobs: @routes.jobs()
         events: @routes.events()
         middlewares: @routes.middlewares()
+        queueProvider: @queueProvider
     })

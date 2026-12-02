@@ -7,6 +7,7 @@ export class DatabaseScope(adapter)
         parameterStyle
     methods
         execute(sql, parameters)
+        invoke(spec, input)
         begin()
         commit()
         rollback()
@@ -21,6 +22,12 @@ DatabaseScope(adapter)
 DatabaseScope:execute(sql, parameters)
     requireOpen()
     return @adapter.execute(sql, parameters)
+
+DatabaseScope:invoke(spec, input)
+    requireOpen()
+    if @parameterStyle != "postgresql"
+        throw "Database extensions require PostgreSQL"
+    return @adapter.invoke(spec, input)
 
 DatabaseScope:begin()
     requireOpen()

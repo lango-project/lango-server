@@ -1,0 +1,71 @@
+import "./execution_failure"
+    class ExecutionFailure
+import "./token"
+    class Token
+import js global Object
+import js global Date
+import js global Number
+
+export executionSource(source)
+export executionToken(identity, source, route)
+
+executionSource(source)
+    if source == null or !is_object(source) or is_array(source)
+        throw "Execution source must be a map"
+    allowed = ["kind", "clientId", "userId", "grantId", "identity"]
+    for source as key: value
+        if !allowed.includes(key)
+            throw "Unknown execution source field: ${key}"
+        if key != "kind" and (!is_string(value) or value.trim() == "")
+            throw "Execution source references must be nonempty strings"
+    switch source.kind
+      case "user"
+          if source.clientId == null or source.identity != null
+              throw "User execution source requires clientId and cannot select a system identity"
+      case "system"
+          if source.identity == null or source.clientId != null or source.userId != null or source.grantId != null
+              throw "System execution source requires only a configured identity"
+      else
+          throw "Execution source kind must be user or system"
+    return from_json(to_json(source))
+
+executionToken(identity, source, route)
+    if identity == null or identity == false
+        throw new ExecutionFailure("IdentityRejected")
+    if !is_object(identity) or is_array(identity)
+        throw "Identity provider must return a map or null"
+    allowed = ["clientId", "userId", "grantId", "identity", "policies", "authenticatedAt"]
+    for identity as key: value
+        if !allowed.includes(key)
+            throw "Unknown execution identity field: ${key}"
+    if !is_array(identity.policies)
+        throw "Execution identity requires a policies array"
+    if source.kind == "user"
+        for ["clientId", "userId", "grantId"] as key
+            if identity[key] != source[key]
+                throw new ExecutionFailure("IdentityChanged")
+        if identity.identity != null
+            throw new ExecutionFailure("IdentityChanged")
+      else
+          if identity.identity != source.identity or identity.clientId != null or identity.userId != null or identity.grantId != null
+              throw new ExecutionFailure("IdentityChanged")
+    now = Date/now()
+    stamp = identity.authenticatedAt
+    if stamp != null and (!Number/isSafeInteger(stamp) or stamp < 0 or stamp > now)
+        throw "Execution identity authenticatedAt must be a real past timestamp"
+    claims = {
+        clientId: identity.clientId
+        userId: identity.userId
+        grantId: identity.grantId
+        identity: identity.identity
+        auth: ""
+        authenticatedAt: stamp
+    }
+    token = new Token(claims)
+    for identity.policies as policy
+        token.addPolicy(policy)
+    if route.policy != "anonymous" and !token.hasPolicy(route.policy)
+        throw new ExecutionFailure("Forbidden")
+    if route.reauthSeconds > 0 and (stamp == null or now - stamp >= route.reauthSeconds * 1000)
+        throw new ExecutionFailure("ReauthenticationRequired")
+    return new Token(token.snapshot(), true)

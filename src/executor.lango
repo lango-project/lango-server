@@ -1,0 +1,239 @@
+import "./job_configuration"
+    readDatabaseConfiguration(directory)
+    readJobRoutes(directory)
+import "./execution_identity"
+    executionSource(source)
+import "./queue_provider"
+    queueProvider(root, spec)
+import "./error_details"
+    errorDetails(error)
+import js "node:path" as path
+import js "node:module" as modules
+import js "piscina" as piscina
+import js global Object
+import js global Number
+import js global Promise
+import js global Error
+import js global AbortController
+import js global setTimeout
+import js global clearTimeout
+
+export class Executor(directory, settings)
+    methods
+        start()
+        execute(task)
+        close()
+
+Executor(directory, settings)
+    if !is_string(directory) or directory == ""
+        throw "Executor requires an application directory"
+    if settings == null or !is_object(settings) or is_array(settings)
+        throw "Executor requires settings and an identity provider"
+    allowed = ["identity", "workers", "maxQueue", "timeoutMs", "startupTimeoutMs", "shutdownTimeoutMs", "queueProvider"]
+    for settings as key: value
+        if !allowed.includes(key)
+            throw "Unknown executor option: ${key}"
+    root = path/resolve(directory)
+    @definition = {
+        root: root
+        database: readDatabaseConfiguration(root)
+        targets: readJobRoutes(root)
+        identity: provider(root, settings.identity)
+        queueProvider: queueProvider(root, settings.queueProvider)
+    }
+    @workers = limit(settings.workers, 2, 1, 128, "workers")
+    @maxQueue = limit(settings.maxQueue, 64, 0, 2147483647, "maxQueue")
+    @timeout = limit(settings.timeoutMs, 900000, 1, 2147483647, "timeoutMs")
+    @startupTimeout = limit(settings.startupTimeoutMs, 30000, 1, 2147483647, "startupTimeoutMs")
+    @shutdownTimeout = limit(settings.shutdownTimeoutMs, 30000, 1, 2147483647, "shutdownTimeoutMs")
+    @state = "new"
+    @pool = null
+    @closing = null
+    @closeError = null
+    @ready = Promise/withResolvers()
+    @readyIds = []
+
+provider(root, spec)
+    if spec == null or !is_object(spec) or is_array(spec)
+        throw "Executor identity provider requires module and handler"
+    for spec as key: value
+        if key != "module" and key != "handler"
+            throw "Unknown identity provider option: ${key}"
+    if !is_string(spec.module) or spec.module == "" or spec.module.startsWith("node:") or !is_string(spec.handler) or spec.handler == ""
+        throw "Executor identity provider requires module and handler"
+    resolver = modules/createRequire(path/join(root, "package.json"))
+    file = resolver.resolve(spec.module)
+    if !path/isAbsolute(file)
+        throw "Identity provider must resolve to an application module"
+    return {
+        module: file
+        handler: spec.handler
+    }
+
+limit(value, fallback, minimum, maximum, name)
+    if value == null
+        return fallback
+    if !Number/isSafeInteger(value) or value < minimum or value > maximum
+        throw "Invalid executor option: ${name}"
+    return value
+
+Executor:start()
+    if @state != "new"
+        return Promise/reject("Executor can only be started once")
+    @state = "starting"
+    try
+        resolver = modules/createRequire(path/join(@definition.root, "package.json"))
+        entry = resolver.resolve("@lango-project/lango-server")
+        @pool = new piscina/Piscina({
+            filename: path/join(path/dirname(entry), "execution_worker.mjs")
+            name: "execute"
+            minThreads: @workers
+            maxThreads: @workers
+            maxQueue: @maxQueue
+            concurrentTasksPerWorker: 1
+            closeTimeout: @shutdownTimeout
+            workerData: @definition
+        })
+        pool = @pool
+        pool.on("message", (message)
+            if message.kind == "ready" and !@readyIds.includes(message.threadId)
+                @readyIds.add(message.threadId)
+                if @readyIds.length == @workers
+                    @ready.resolve(null)
+        )
+        pool.on("error", (error)
+            @ready.reject(error)
+            if @state == "closing"
+                @closeError = error
+            context log
+            log.err("Execution worker error: ${errorDetails(error)}")
+        )
+    catch error
+        @state = "closed"
+        return Promise/reject(error)
+    expire = ()
+        @ready.reject("Executor startup timed out")
+    timer = setTimeout(expire, @startupTimeout)
+    return chain @ready.promise
+      then(ignored)
+        if @state != "starting"
+            throw "Executor closed during startup"
+        @state = "running"
+        return null
+      catch(error)
+        return chain destroy()
+          then(ignored)
+            capture error
+            @state = "closed"
+            throw error
+      finally
+        capture timer
+        clearTimeout(timer)
+
+Executor:execute(task)
+    if @state != "running"
+        return Promise/reject("Executor is not running")
+    try
+        task = validateTask(task, @definition.targets)
+    catch error
+        return Promise/reject(error)
+    controller = new AbortController()
+    status = {
+        expired: false
+    }
+    expire = ()
+        capture controller
+        capture status
+        if status.expired
+            return null
+        status.expired = true
+        controller.abort()
+    timer = setTimeout(expire, @timeout)
+    return chain @pool.run(task, {
+        signal: controller.signal
+    })
+      then(result)
+        if !result.ok
+            error = new Error(result.message)
+            error.code = result.code
+            error.permanent = result.permanent
+            error.logged = true
+            throw error
+        return result.output
+      catch(error)
+        capture status
+        capture task
+        if status.expired
+            error = new Error("Execution attempt timed out")
+            error.code = "ExecutionTimeout"
+            error.permanent = false
+        if !is_object(error)
+            error = new Error("${error}")
+        if error.permanent != true
+            error.permanent = false
+        context log
+        if error.logged != true
+            source = task.source
+            log.err("[jobId=${task.id}] path=${task.path} attempt=${task.attempt} clientId=${source.clientId} userId=${source.userId} identity=${source.identity}: ${errorDetails(error)}")
+        throw error
+      finally
+        capture timer
+        clearTimeout(timer)
+
+validateTask(task, targets)
+    if task == null or !is_object(task) or is_array(task)
+        throw "Execution task must be a map"
+    allowed = ["id", "path", "input", "source", "attempt"]
+    for task as key: value
+        if !allowed.includes(key)
+            throw "Unknown execution task option: ${key}"
+    if !is_string(task.id) or task.id == "" or task.id.length > 200
+        throw "Execution task requires a job id"
+    found = false
+    for targets as route
+        if route.path == task.path
+            found = true
+    if !found
+        throw "Unregistered execution path"
+    if task.input == null or !is_object(task.input) or is_array(task.input)
+        throw "Execution input must be a JSON map"
+    return {
+        id: task.id
+        path: task.path
+        input: from_json(to_json(task.input))
+        source: executionSource(task.source)
+        attempt: limit(task.attempt, 1, 1, 2147483647, "attempt")
+    }
+
+Executor:close()
+    if @closing != null
+        return @closing
+    if @state == "closed" or @state == "new"
+        @state = "closed"
+        return Promise/resolve(null)
+    state = @state
+    @state = "closing"
+    if state == "starting"
+        @ready.reject("Executor closed during startup")
+        @closing = destroy()
+      else
+          @closing = drain()
+    return @closing
+
+Executor:drain()
+    return chain @pool.close()
+      then(ignored)
+        if @closeError != null
+            throw @closeError
+        return null
+      finally
+        return destroy()
+      finally
+        @state = "closed"
+
+Executor:destroy()
+    if @pool == null
+        return Promise/resolve(null)
+    pool = @pool
+    @pool = null
+    return pool.destroy()

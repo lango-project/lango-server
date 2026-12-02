@@ -1,4 +1,6 @@
 import js "node:crypto" as crypto
+import "./module_loader"
+    class ModuleLoader
 import "./route_info"
     routeInfo(definitions)
 import js global Number
@@ -53,7 +55,8 @@ Runtime(definition)
     @routes = []
     @events = {}
     @tokens = new Tokens(definition.settings)
-    @modules = {}
+    @loader = new ModuleLoader()
+    @queueFactory = null
     @middlewares = Object/create(null)
     @database = new Database(definition.settings.database, definition.settings.root)
     @clients = null
@@ -64,6 +67,8 @@ Runtime:preload()
     trace("Worker ${threads.threadId}: preparing database, middleware, routes and events")
     definitions = @definition.routes
     pending = @database.open()
+    if @definition.queueProvider != null
+        pending = prepareQueue(pending)
     if @definition.middlewares != null
         for @definition.middlewares as name: spec
             pending = prepareMiddleware(pending, name, spec)
@@ -80,6 +85,20 @@ Runtime:preload()
 Runtime:close()
     @database.close()
     return null
+
+Runtime:prepareQueue(pending)
+    return chain pending
+      then(ignored)
+        return @loader.target(@definition.queueProvider)
+      then(factory)
+        @queueFactory = factory
+        return null
+
+Runtime:queueSender()
+    if @queueFactory == null
+        return null
+    factory = @queueFactory
+    return factory(@definition.queueProvider.options)
 
 Runtime:prepareMiddleware(pending, name, spec)
     return chain pending
@@ -144,19 +163,7 @@ Runtime:prepareEvent(pending, name, spec)
 Runtime:target(spec)
     file = spec.module
     trace("Worker ${threads.threadId}: resolving ${file} export ${spec.handler}")
-    if file in @modules
-        return Promise/resolve(exported(@modules[file], spec.handler))
-    return chain import_module(file)
-      then(mod)
-        capture file
-        capture spec
-        @modules[file] = mod
-        return exported(mod, spec.handler)
-
-exported(mod, name)
-    if !Object/hasOwn(mod, name) or !is_kindof(mod[name], Function)
-        throw "Handler is not exported: ${name}"
-    return mod[name]
+    return @loader.target(spec)
 
 Runtime:match(path)
     best = null
@@ -254,6 +261,15 @@ Runtime:process(task, route, input, claims, fresh, restored)
     context log
     context db
     context token = new Token(claims)
+    sender = null
+    try
+        sender = queueSender()
+    catch error
+        closeScope(db, false)
+        closeClientScope()
+        log.err("${requestIdentity(request.id, token)} Queue preparation failed: ${errorDetails(error)}")
+        return failure(500, "InternalServerError")
+    context queue = sender
     trace("${requestIdentity(request.id, token)} Matched route ${route.path}; fresh=${fresh}")
     return chain Promise/resolve(null)
       then(ignored)
@@ -348,9 +364,7 @@ Runtime:process(task, route, input, claims, fresh, restored)
         log.err("${requestIdentity(request.id, token)} Request failed: ${errorDetails(error)}")
         return failure(500, "InternalServerError")
       finally
-        context clientIdentity
-        if clientIdentity != null
-            clientIdentity.closed = true
+        closeClientScope()
         closeScope(db, false)
 
 Runtime:tokenClaims(token, claims, allowRenewal)
@@ -475,6 +489,14 @@ Runtime:audit(id, result, input, output, claims)
     context log
     context token = new Token(claims, true)
     context response = Object/freeze({})
+    sender = null
+    try
+        sender = queueSender()
+    catch error
+        closeScope(db, false)
+        log.err("${requestIdentity(id, token)} Request event queue preparation failed: ${errorDetails(error)}")
+        return result
+    context queue = sender
     metadata = {
         input: input
         output: output
@@ -527,6 +549,12 @@ closeScope(db, strict)
         dirty = db.finish()
         if dirty and strict
             throw "UnclosedTransaction"
+    return null
+
+closeClientScope()
+    context clientIdentity
+    if clientIdentity != null
+        clientIdentity.closed = true
     return null
 
 needLogin(route, status, reason)
