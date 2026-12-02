@@ -50,7 +50,7 @@ createExecutor(directory)
 
 `identity` is mandatory. Its exported function and every registered job handler are loaded before `start()` resolves. Worker count, queue capacity, and timeouts are independent of HTTP settings. All timeouts are milliseconds; `timeoutMs` includes time waiting in the executor's local queue. Closing stops admission, drains accepted work within the shutdown limit, and releases the pool. A second start is rejected; repeated close is safe.
 
-`start()`, `execute(task)`, and `close()` return Promises. The executor does not connect to pg-boss, retry jobs, create schedules, or automatically wrap a handler in a database transaction. Those responsibilities remain with the queue integration and application.
+`start()`, `execute(task)`, `authorize(task)`, and `close()` return Promises. The executor does not connect to pg-boss, retry jobs, create schedules, or automatically wrap a handler in a database transaction. Those responsibilities remain with the queue integration and application.
 
 `execute(task, options)` additionally accepts an optional native `signal` (AbortSignal) and a positive `timeoutMs` override for this attempt. The override replaces the executor's default deadline; Boss uses trusted claimed-job expiration metadata. An already-aborted or subsequently aborted signal rejects with `ExecutionAborted` and `permanent: false`, and removes the signal listener when execution settles. Aborting a running task terminates its local worker; aborting queued work prevents its invocation.
 
@@ -88,7 +88,9 @@ Each attempt invokes the configured provider once, in its database and job/log s
 
 For a user source, return a map containing the same `clientId`, `userId`, and `grantId` references, a `policies` array, and optionally the real `authenticatedAt` timestamp in milliseconds. For a system source, return the matching `identity` profile and its explicit `policies`, without browser identity fields. Profile configuration and current permissions belong to application code; there is no implicit system administrator.
 
-The provider must read current bans, revocations, grants, and permissions from the application's live data. Returning null or false rejects execution permanently. A provider exception is a temporary execution failure. A controlled rejection can use `job.reject(code)`. Missing provider exports fail preparation; an unknown profile must be rejected by the provider before a handler runs. Startup enumeration and validation of scheduled system profiles is not implemented yet.
+The provider must read current bans, revocations, grants, and permissions from the application's live data. Returning null or false rejects execution permanently. A provider exception is a temporary execution failure. A controlled rejection can use `job.reject(code)`. Missing provider exports fail preparation; an unknown profile must be rejected by the provider before a handler runs.
+
+`authorize(task, options)` performs the same live identity, policy, and freshness checks as execution, then resolves with null without invoking the target handler or queue factory. It accepts the same task format and deadline/cancellation options. The identity provider sees `job.checking? == true` during this preflight and false during execution; it must apply the same authorization rules in both cases. Lango Boss uses this operation to validate scheduled system profiles before activating cron. Preflight success does not cache authority or grant future execution: every actual attempt is checked again.
 
 Server verifies that identity references match the source, checks the target's current policy, and enforces its password freshness requirement. It never substitutes the current time for `authenticatedAt`, extends a browser JWT, creates a login challenge, or changes identity to the operator requesting a retry.
 
@@ -98,7 +100,7 @@ The resulting `context token` is readonly and exists only for the attempt. It su
 
 Handlers have a SQL database scope, a readonly execution token, a job context, and a log context. These contexts also reach nested Lango callbacks. HTTP request/response contexts are absent.
 
-`context job` exposes readonly `id?`, `path?`, `queue?`, `attempt?`, and a copied `source?`. `job.reject("InvalidReport")` throws a controlled permanent rejection. Job log messages include job ID, path, queue, attempt, and source identity references. Input data and tokens are not automatically included in logs.
+`context job` exposes readonly `id?`, `path?`, `queue?`, `attempt?`, `checking?`, and a copied `source?`. `job.reject("InvalidReport")` throws a controlled permanent rejection. Job log messages include job ID, path, queue, attempt, and source identity references. Input data and tokens are not automatically included in logs.
 
 On success, `execute(task)` resolves with the serialized handler output. `false`, null, and objects containing fields such as `status: 401` are ordinary successful values. Cyclic or otherwise unsupported output is an execution failure. Open transactions are rolled back and rejected as `UnclosedTransaction`; explicit application commits remain committed even if later work fails.
 
@@ -107,6 +109,8 @@ On failure, `execute(task)` rejects with an Error. Controlled rejection codes, `
 Attempt deadlines abort the pool task and terminate blocking local code. The pool can replace a crashed or aborted worker. Pending database transactions are released when its connection closes; committed writes and external side effects cannot be undone. The executor provides no exactly-once guarantee.
 
 ## Queue provider integration
+
+`withDatabase(directory, action)` opens the application's configured database, invokes `action()` in a SQL/context scope, waits for its return value or Promise, and closes the scope and connection. Lango callbacks inherit that scope. It does not start a transaction automatically: use normal SQL transaction functions when needed. Returning with an open transaction rolls it back and rejects with `UnclosedTransaction`; an exception also releases pending work. It creates no HTTP, token, or job scope, and should only be called by trusted host integration code. Boss uses it for atomic schedule reconciliation outside a handler.
 
 `builder.provideQueue(spec)` registers a single trusted factory with `module`, `handler`, and optional JSON-map `options`. The module resolves from the application directory; its handler export is checked before listening. Duplicate provider registration and unknown fields are rejected. Boss uses this hook; Server does not import Boss.
 

@@ -156,7 +156,7 @@ wait(ms)
 test "public package exports Server, Builder, Executor and internal job configuration readers"
     keys = Object/keys(api)
     keys.sort()
-    check/deepStrictEqual(keys, ["Builder", "Executor", "Server", "readDatabaseConfiguration", "readJobRoutes"])
+    check/deepStrictEqual(keys, ["Builder", "Executor", "Server", "readDatabaseConfiguration", "readJobRoutes", "withDatabase"])
 
 test "HTTP handler runs in a worker with contexts, registration, headers and JSON"
     run = (address)

@@ -94,6 +94,8 @@ ExecutionRuntime:execute(task)
         capture task
         capture route
         context token = executionToken(identity, task.source, route)
+        if task.authorize == true
+            return null
         sender = null
         if @queueFactory != null
             factory = @queueFactory

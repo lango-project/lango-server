@@ -9,6 +9,7 @@ export class JobContext(task, route)
         queue?
         attempt?
         source?
+        checking?
     methods
         reject(code)
 
@@ -18,6 +19,7 @@ JobContext(task, route)
     @queue = route.queue
     @attempt = task.attempt
     @source = from_json(to_json(task.source))
+    @checking = task.authorize == true
     Object/freeze(@this)
 
 JobContext:id?
@@ -34,6 +36,9 @@ JobContext:attempt?
 
 JobContext:source?
     return from_json(to_json(@source))
+
+JobContext:checking?
+    return @checking
 
 JobContext:reject(code)
     throw new ExecutionFailure(code)

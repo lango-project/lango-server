@@ -23,6 +23,7 @@ export class Executor(directory, settings)
     methods
         start()
         execute(task, options = null)
+        authorize(task, options = null)
         close()
 
 Executor(directory, settings)
@@ -132,10 +133,17 @@ Executor:start()
         clearTimeout(timer)
 
 Executor:execute(task, options = null)
+    return run(task, options, false)
+
+Executor:authorize(task, options = null)
+    return run(task, options, true)
+
+Executor:run(task, options, authorize)
     if @state != "running"
         return Promise/reject("Executor is not running")
     try
         task = validateTask(task, @definition.targets)
+        task.authorize = authorize
         options = executionOptions(options, @timeout)
     catch error
         return Promise/reject(error)

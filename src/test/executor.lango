@@ -230,6 +230,54 @@ test "each attempt checks live identity, current policies and real password fres
             return failure(executor.execute(next), "IdentityChanged", true)
     return withExecutor(run)
 
+test "authorization preflight checks live access without invoking a job handler"
+    run = (executor, fixture)
+        return chain executor.authorize(task("write", "preflight"))
+          then(result)
+            capture executor
+            capture fixture
+            assert result == null
+            assert count(fixture, "preflight") == 0
+            update(fixture, "ban", 1)
+            return failure(executor.authorize(task("write", "denied-preflight")), "IdentityRejected", true)
+          then(ignored)
+            capture fixture
+            assert count(fixture, "denied-preflight") == 0
+    return withExecutor(run)
+
+test "withDatabase supplies SQL across callbacks and rolls back an unclosed action transaction"
+    run = (executor, fixture)
+        capture api
+        action = ()
+            query = SQL
+                insert into execution_results (id) values ('database-action')
+            query.execute()
+            return chain Promise/resolve(null)
+              then(ignored)
+                query = SQL
+                    select count(*) as total from execution_results where id = 'database-action'
+                query.execute()
+                query.next()
+                return query.total
+        return chain api/withDatabase(fixture.root, action)
+          then(total)
+            capture fixture
+            capture api
+            capture check
+            assert total == 1
+            broken = ()
+                start_trans()
+                query = SQL
+                    insert into execution_results (id) values ('action-rollback')
+                query.execute()
+                return true
+            return check/rejects(api/withDatabase(fixture.root, broken))
+          then(ignored)
+            capture fixture
+            assert count(fixture, "action-rollback") == 0
+            assert count(fixture, "database-action") == 1
+    return withExecutor(run)
+
 test "controlled rejection, ordinary errors and unclosed transactions roll back without HTTP conversion"
     run = (executor, fixture)
         return chain failure(executor.execute(task("reject", "rejected")), "InvalidReport", true)

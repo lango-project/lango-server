@@ -1,0 +1,30 @@
+import "./database"
+    class Database
+import "./job_configuration"
+    readDatabaseConfiguration(directory)
+import js "node:path" as path
+import js global Promise
+
+export withDatabase(directory, action)
+
+withDatabase(directory, action)
+    root = path/resolve(directory)
+    database = new Database(readDatabaseConfiguration(root), root)
+    return chain database.open()
+      then(ignored)
+        capture database
+        context db = database.scope()
+        return chain Promise/resolve(null)
+          then(ignored)
+            capture action
+            return action()
+          then(result)
+            if db != null and db.finish()
+                throw "UnclosedTransaction"
+            return result
+          finally
+            if db != null
+                db.finish()
+      finally
+        capture database
+        database.close()

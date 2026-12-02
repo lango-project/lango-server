@@ -4,6 +4,8 @@ import "./builder"
     alias BuilderClass = class Builder
 import "./executor"
     alias ExecutorClass = class Executor
+import "./database_action"
+    alias databaseAction = withDatabase(directory, action)
 import "./job_configuration"
     alias databaseConfig = readDatabaseConfiguration(directory)
     alias jobRoutes = readJobRoutes(directory)
@@ -13,6 +15,7 @@ export global Builder
 export global Executor
 export readDatabaseConfiguration(directory)
 export readJobRoutes(directory)
+export withDatabase(directory, action)
 
 global Server = ServerClass
 global Builder = BuilderClass
@@ -23,3 +26,6 @@ readDatabaseConfiguration(directory)
 
 readJobRoutes(directory)
     return jobRoutes(directory)
+
+withDatabase(directory, action)
+    return databaseAction(directory, action)
