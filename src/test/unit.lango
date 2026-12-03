@@ -968,3 +968,28 @@ test "deployment parses central policy declarations and named overrides"
             recursive: true
             force: true
         })
+
+test "Builder loads deployment explicitly and validates later overrides"
+    dir = fixture()
+    try
+        process.env.LANGO_SERVER_TEST_KEY = "01234567890123456789012345678901"
+        xml = <deploy>
+            <http host="127.0.0.1" port="0"/>
+            <jwt keyEnv="LANGO_SERVER_TEST_KEY"/>
+        </deploy>
+        fs/writeFileSync(path/join(dir, "deploy.xml"), "${xml}")
+        builder = new Builder(dir)
+        assert builder.loadDeployment() == builder
+        assert builder.build() != null
+        builder.configure({
+            port: 65536
+        })
+        invalid = ()
+            capture builder
+            builder.build()
+        expectFailure(invalid)
+    finally
+        fs/rmSync(dir, {
+            recursive: true
+            force: true
+        })

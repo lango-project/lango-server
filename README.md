@@ -275,6 +275,13 @@ createServer(root, signingKey)
 `job`, `include`, and `event` return the Builder. `group` returns a group supporting
 `endpoint`, `job`, nested `group`, and `include`; retain the Builder for `build()`.
 The built Server snapshots definitions; later Builder changes do not affect it.
+
+`builder.loadDeployment()` explicitly reads `deploy.xml` from the Builder's root,
+including its HTTP/database settings and signing credentials, and returns the
+Builder. Call it before `configure(...)` when code should override file settings.
+It does not load routes or events: those remain explicit Builder definitions.
+Constructing a Builder alone does not read the deployment file. This method is
+available from version 0.2.4.
 `new server/Server(directory)` is the XML equivalent. Routes, Endpoint, worker
 classes, and token implementation classes are internal package details.
 

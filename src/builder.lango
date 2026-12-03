@@ -6,6 +6,7 @@ import "./group"
     class Group
 import "./options"
     options(root, supplied = null)
+    readDeployment(directory, credentials = true)
 import "./server"
     class Server
 import "./queue_provider"
@@ -14,6 +15,7 @@ import "./queue_provider"
 export class Builder(root = null)
     methods
         configure(settings)
+        loadDeployment()
         addMiddleware(name, spec)
         provideQueue(spec)
         endpoint(spec)
@@ -36,6 +38,9 @@ Builder:configure(settings)
     for settings as key: value
         @settings[key] = value
     return @this
+
+Builder:loadDeployment()
+    return configure(readDeployment(@root))
 
 Builder:addMiddleware(name, spec)
     @routes.addMiddleware(name, spec)
