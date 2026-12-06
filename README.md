@@ -701,6 +701,14 @@ Start/Ping events belong to other packages.
 
 ## Development and verification
 
+`npm run build` preserves existing output for incremental compilation.
+`lango.build.json` builds the library, CLI, workers and examples in one compiler
+process; shared server modules are emitted once per output group. The CLI is a
+launcher, so importing the library does not start the server.
+`npm run clean` removes generated distribution and example output directories;
+`npm run build:clean` cleans and rebuilds them. `npm pack` and `npm publish`
+automatically run the clean build so removed modules cannot remain in a release.
+
 ```sh
 npm ci
 npm test

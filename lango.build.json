@@ -1,0 +1,33 @@
+{
+  "groups": [
+    {
+      "sourceRoot": "src",
+      "outDir": "dist",
+      "entries": [
+        "library.lango",
+        { "input": "server.lango", "output": "cli/server.mjs", "executable": true },
+        "execution_worker.lango",
+        "worker.lango",
+        "postgres_worker.lango"
+      ]
+    },
+    {
+      "sourceRoot": "examples/application",
+      "outDir": "examples/application/dist",
+      "entries": ["handlers.lango"]
+    },
+    {
+      "sourceRoot": "examples/database",
+      "outDir": "examples/database/dist",
+      "entries": ["handlers.lango"]
+    },
+    {
+      "sourceRoot": "examples/security",
+      "outDir": "examples/security/dist",
+      "entries": [
+        "handlers.lango",
+        { "input": "setup.lango", "executable": true }
+      ]
+    }
+  ]
+}

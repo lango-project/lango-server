@@ -1,6 +1,6 @@
 {
   "name": "@lango-project/lango-server",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "A small JSON HTTP server for Lango applications.",
   "type": "module",
   "license": "Apache-2.0",
@@ -30,10 +30,12 @@
     "examples/security/README.md"
   ],
   "scripts": {
-    "build": "lango run tools/clean.lango && lango build src/library.lango --out dist/library.mjs && lango build src/server.lango --out dist/cli/server.mjs --executable && lango build src/execution_worker.lango --out dist/execution_worker.mjs && lango build src/worker.lango --out dist/worker.mjs && lango build examples/application/handlers.lango --out examples/application/dist/handlers.mjs && lango build src/postgres_worker.lango --out dist/postgres_worker.mjs && lango build examples/database/handlers.lango --out examples/database/dist/handlers.mjs && lango build examples/security/handlers.lango --out examples/security/dist/handlers.mjs && lango build examples/security/setup.lango --out examples/security/dist/setup.mjs --executable",
+    "clean": "lango run tools/clean.lango",
+    "build:clean": "npm run clean && npm run build",
+    "build": "lango build --project",
     "test": "npm run build && lango build src/test/handlers.lango --out .test-output/handlers.mjs && lango build src/test/sql_handlers.lango --out .test-output/sql_handlers.mjs && lango build src/test/middleware_handlers.lango --out .test-output/middleware_handlers.mjs && lango build src/test/execution_handlers.lango --out .test-output/execution_handlers.mjs && lango test src/test/executor.lango --build-dir .test-output/executor && lango test src/test/jobs.lango --build-dir .test-output/jobs && lango test src/test/database.lango --build-dir .test-output/database && lango test src/test/unit.lango --build-dir .test-output/unit && lango test src/test/route_parameters.lango --build-dir .test-output/route-parameters && lango test src/test/http.lango --build-dir .test-output/http && lango test src/test/middleware.lango --build-dir .test-output/middleware && lango test src/test/static.lango --build-dir .test-output/static && lango test src/test/standalone.lango --build-dir .test-output/standalone && npm run test:security",
     "start": "node dist/cli/server.mjs examples/application",
-    "prepack": "npm run build",
+    "prepack": "npm run build:clean",
     "test:postgres": "lango build src/test/sql_handlers.lango --out .test-output/sql_handlers.mjs && lango test src/test/database.lango --build-dir .test-output/database-postgres",
     "test:longpoll": "lango build src/test/longpoll_handlers.lango --out .test-output/longpoll_handlers.mjs && lango test src/test/longpoll.lango --build-dir .test-output/longpoll && lango build src/test/middleware_handlers.lango --out .test-output/middleware_handlers.mjs && lango test src/test/standalone.lango --build-dir .test-output/standalone-longpoll",
     "test:middleware": "lango build src/test/handlers.lango --out .test-output/handlers.mjs && lango build src/test/middleware_handlers.lango --out .test-output/middleware_handlers.mjs && lango test src/test/middleware.lango --build-dir .test-output/middleware",
@@ -49,6 +51,6 @@
     "serve-static": "^2.2.1"
   },
   "devDependencies": {
-    "@lango-project/lango-js": "^0.1.18"
+    "@lango-project/lango-js": "^0.2.0"
   }
 }
