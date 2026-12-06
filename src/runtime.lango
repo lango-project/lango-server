@@ -133,11 +133,17 @@ Runtime:prepareRoute(pending, route)
       then(handler)
         capture route
         middleware = null
+        bootstrap = false
         name = route.middleware
         if name != null
             if !Object/hasOwn(@middlewares, name)
                 throw "Middleware is not registered: ${name}"
             middleware = @middlewares[name]
+            specs = @definition.middlewares
+            spec = specs[name]
+            bootstrap = spec.bootstrap == true
+        if bootstrap and (route.policy != "anonymous" or route.reauthSeconds > 0 or route.path.includes("*") or route.path.includes("{") or route.path.includes("}"))
+            throw "Bootstrap middleware requires an exact anonymous endpoint without reauthentication"
         @routes.add({
             path: route.path
             pattern: routePattern(route.path)
@@ -147,6 +153,7 @@ Runtime:prepareRoute(pending, route)
             legacyAuth: route.legacyAuth
             handler: handler
             middleware: middleware
+            bootstrap: bootstrap
         })
         return null
 
@@ -190,19 +197,31 @@ Runtime:handle(task)
     context log
     if !originAllowed(@definition.settings.origin, request)
         return failure(403, "OriginRejected")
-    fresh = request.headers.authorization == null
+    matched = match(request.path)
+    bootstrap = false
+    if matched != null
+        selectedRoute = matched.route
+        bootstrap = selectedRoute.bootstrap == true
+    authorization = request.headers.authorization
+    hint = request.headers["x-lango-startup-token"]
+    if authorization == null and bootstrap and @clients == null and hint != null
+        authorization = "Bearer ${hint}"
+    fresh = authorization == null
     claims = null
     try
         if !fresh
-            claims = @tokens.read(request.headers.authorization)
+            claims = @tokens.read(authorization)
     catch error
+        if error == "TokenExpired"
+            return expiredSession()
         log.warn("[${request.id}] ${request.method} ${request.path} Authorization rejected before handler: ${errorMessage(error)}")
         return failure(401, "Unauthorized")
-    matched = match(request.path)
     if matched == null
         trace("[${request.id}] No route matched ${request.path}")
         return failure(404, "RouteNotFound")
     route = matched.route
+    if hint != null and !bootstrap
+        return failure(400, "InvalidStartupRequest")
     metadata = routeInfo([route])
     selected = Object/freeze(metadata[0])
     context request = Object/freeze(Object/assign({}, request, {
@@ -226,6 +245,10 @@ Runtime:handle(task)
     try
         if @clients != null
             context clientIdentity = @clients.begin(claims, @tokens)
+            if bootstrap and !clientIdentity.fresh
+                clientIdentity.claims = @tokens.create(clientIdentity.claims.clientId)
+                clientIdentity.claims.clientProof = clientIdentity.hash
+                clientIdentity.restored = true
             claims = clientIdentity.claims
             fresh = clientIdentity.fresh
             restored = clientIdentity.restored
@@ -358,7 +381,9 @@ Runtime:process(task, route, input, claims, fresh, restored)
         closeScope(db, false)
         if is_kindof(error, HttpFailure)
             return error.result()
-        if error == "TokenExpired" or (is_object(error) and error.status == 401)
+        if error == "TokenExpired"
+            return expiredSession()
+        if is_object(error) and error.status == 401
             log.warn("${requestIdentity(request.id, token)} ${request.method} ${request.path} Authorization or validation rejected: Unauthorized")
             return failure(401, "Unauthorized")
         log.err("${requestIdentity(request.id, token)} Request failed: ${errorDetails(error)}")
@@ -405,11 +430,10 @@ Runtime:refreshOne(pending, results, encoded, owner, child)
         capture encoded
         capture owner
         capture child
-        checked = null
-        try
-            checked = @tokens.read("Bearer ${encoded}")
-        catch error
-            return failure(401, "Unauthorized")
+        read = readRefreshToken(encoded)
+        if read.rejection != null
+            return read.rejection
+        checked = read.claims
         if checked.clientId != owner
             return failure(401, "Unauthorized")
         return handle({
@@ -423,12 +447,28 @@ Runtime:refreshOne(pending, results, encoded, owner, child)
         updated = null
         if result.status < 400
             updated = result.headers["x-lango-token"]
-        results.add({
+        item = {
             previous: encoded
             token: updated
             status: result.status
-        })
+        }
+        if result.headers["x-lango-session"] == "expired"
+            item.reason = "SessionExpired"
+        results.add(item)
         return null
+
+Runtime:readRefreshToken(encoded)
+    try
+        return {
+            claims: @tokens.read("Bearer ${encoded}")
+        }
+    catch error
+        rejected = failure(401, "Unauthorized")
+        if error == "TokenExpired"
+            rejected = expiredSession()
+        return {
+            rejection: rejected
+        }
 
 Runtime:event(name, input)
     if !(name in @events)
@@ -539,6 +579,11 @@ failure(status, code)
             error: code
         })
     }
+
+expiredSession()
+    result = failure(401, "SessionExpired")
+    result.headers["x-lango-session"] = "expired"
+    return result
 
 stampValidation(claims, validatedAt)
     claims.validatedAt = validatedAt

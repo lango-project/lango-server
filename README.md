@@ -634,6 +634,14 @@ runs without its normal freshness shortcut. Invalid/expired supplied JWTs still
 fail; Server never silently falls back to the cookie. Requests are not retried.
 There is no application identity-restoration event or cookie parser to implement.
 
+Startup middleware may declare `bootstrap: true` (XML: `bootstrap="true"`).
+It must serve exact anonymous endpoints. Updated Lango Client sends its cached
+opaque token as a startup hint; managed deployments establish clean identity
+from the live cookie and force Validate, while JWT-only deployments verify the
+hint normally. Explicit Authorization headers remain strictly verified. See
+[browser session startup and expiration](docs/browser-sessions.md) for the
+protocol, application guard requirements and replica behavior.
+
 After login or password confirmation, the application requests credential renewal:
 
 ```lango
@@ -1088,8 +1096,9 @@ application handler. Browser modules subsequently POST / to bootstrap and POST
 /index (or the selected page path) to request the view. Verbose static logs show
 the serving directory and HTTP completion status. Invalid JWTs are rejected
 before handler invocation, with a verbose diagnostic identifying that stage.
-A client with an expired/replaced stored token can therefore load HTML but fail
-its bootstrap POST with 401 before any application log statement runs.
+A managed-client bootstrap uses the live cookie rather than an expired cached
+JWT. JWT-only deployments can still reject an expired startup hint before any
+application handler runs. The browser offers an explicit reload action.
 
 
 HTTP failures are visible without verbose mode: completed 4xx responses use
@@ -1097,9 +1106,10 @@ HTTP failures are visible without verbose mode: completed 4xx responses use
 path, status and dispatched request ID where available. Successful responses
 remain debug-only. JWT rejection reasons are warnings even before a handler is
 invoked; raw JWTs and unverified claims are not logged as client identity.
-Expired or invalid tokens can occur during ordinary session lifetimes, but a
-failed startup is still a logged rejection. Detailed internal failures retain
-their existing exception and identity logs.
+Verified token expiration returns `SessionExpired` with `X-Lango-Session: expired`
+and produces one informational completion record. Other credential failures
+remain warnings; detailed internal failures retain their exception and identity
+logs. Raw credentials and unverified identity claims are never logged.
 
 
 ## Security policy example

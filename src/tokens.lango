@@ -51,10 +51,12 @@ Tokens:read(header)
     keys = settings.keys
     if !Object/hasOwn(keys, head.kid)
         throw "InvalidToken"
+    # Classify expiration only after verifying the signature, issuer and audience.
     claims = jwt/default/verify(encoded, keys[head.kid], {
         algorithms: ["HS256"]
         issuer: settings.issuer
         audience: settings.audience
+        ignoreExpiration: true
     })
     if !is_object(claims) or !is_string(claims.clientId) or claims.clientId == "" or !is_string(claims.auth)
         throw "InvalidToken"
@@ -62,6 +64,8 @@ Tokens:read(header)
         throw "InvalidToken"
     if !Number/isSafeInteger(claims.validatedAt) or claims.validatedAt < 0 or claims.validatedAt > Date/now()
         throw "InvalidToken"
+    if claims.exp * 1000 <= Date/now()
+        throw "TokenExpired"
     return claims
 
 Tokens:renew(claims)

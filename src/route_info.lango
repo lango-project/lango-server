@@ -6,12 +6,15 @@ routeInfo(definitions)
         kind = route.kind
         if kind == null
             kind = "endpoint"
-        result.add({
+        info = {
             path: route.path
             kind: kind
             auth: route.auth
             policy: route.policy
             reauthSeconds: route.reauthSeconds
             middleware: route.middleware
-        })
+        }
+        if route.bootstrap == true
+            info.bootstrap = true
+        result.add(info)
     return result

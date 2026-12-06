@@ -1,5 +1,5 @@
 export trace(message)
-export responseLog(id, method, path, status)
+export responseLog(id, method, path, status, session = null)
 
 trace(message)
     context log
@@ -8,11 +8,14 @@ trace(message)
     return null
 
 
-responseLog(id, method, path, status)
+responseLog(id, method, path, status, session = null)
     context log
     message = "HTTP ${method} ${path} completed status=${status}"
     if id != null
         message = "[${id}] ${message}"
+    if status == 401 and session == "expired"
+        log.info("${message} reason=SessionExpired")
+        return null
     if status >= 500
         log.err(message)
       else

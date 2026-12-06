@@ -1,0 +1,52 @@
+export dispatch(handler, path, input)
+export restore(handler, path, input)
+export register(input)
+export validate(input)
+export inspect(input)
+
+dispatch(handler, path, input)
+    return handler(input)
+
+restore(handler, path, input)
+    context token
+    row = SQL
+        select user_id, authenticated_at, active from bootstrap_clients where client_id = :id
+    row.id = token.clientId?
+    row.execute()
+    if row.next() and row.active == 1 and row.user_id != null
+        token.set("userId", row.user_id)
+        token.set("authenticatedAt", row.authenticated_at)
+        token.addPolicy("login")
+    return handler(input)
+
+register(input)
+    context token
+    row = SQL
+        insert into bootstrap_clients (client_id, active, banned, validations) values (:id, 0, 0, 0)
+    row.id = token.clientId?
+    row.execute()
+    return null
+
+validate(input)
+    context token
+    row = SQL
+        update bootstrap_clients set validations = validations + 1 where client_id = :id
+    row.id = token.clientId?
+    row.execute()
+    row = SQL
+        select banned from bootstrap_clients where client_id = :id
+    row.id = token.clientId?
+    row.execute()
+    return row.next() and row.banned == 0
+
+inspect(input)
+    context token
+    if input.marker != null
+        token.set("marker", input.marker)
+    return {
+        clientId: token.clientId?
+        userId: token.get("userId")
+        authenticatedAt: token.get("authenticatedAt")
+        policies: token.policies?
+        marker: token.get("marker")
+    }

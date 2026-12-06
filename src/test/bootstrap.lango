@@ -1,0 +1,396 @@
+import js "@lango-project/lango-server" as api
+import js "jsonwebtoken" as jwt
+import js "node:fs" as fs
+import js "node:path" as path
+import js "node:crypto" as crypto
+import js global process
+import js global Promise
+import js global Date
+import js global Math
+import js global fetch
+import js global Object
+import "../database"
+    class Database
+
+builder(database = null)
+    result = new api/Builder(process.cwd())
+    result.configure({
+        port: 0
+        workers: 1
+        key: "bootstrap-tests-signing-key-at-least-32-characters"
+        database: database
+    })
+    handler = "dispatch"
+    if database != null
+        result.configure({
+            client: {}
+            origin: {
+                url: "https://bootstrap.example"
+                required: true
+            }
+        })
+        handler = "restore"
+        for ["register", "validate"] as event
+            result.event({
+                name: event
+                module: fixture()
+                handler: event
+            })
+    result.addMiddleware("start", {
+        module: fixture()
+        handler: handler
+        bootstrap: true
+    })
+    result.endpoint({
+        path: "/"
+        module: fixture()
+        handler: "inspect"
+        middleware: "start"
+        policy: "anonymous"
+    })
+    for ["/plain", "/recent"] as name
+        policy = "anonymous"
+        seconds = 0
+        if name == "/recent"
+            policy = "login"
+            seconds = 1
+        result.endpoint({
+            path: name
+            module: fixture()
+            handler: "inspect"
+            policy: policy
+            reauthSeconds: seconds
+        })
+    return result
+
+fixture()
+    return path/resolve(".test-output/bootstrap_handlers.mjs")
+
+call(port, headers = null, url = "/", input = null)
+    all = {
+        "Content-Type": "application/json"
+        Origin: "https://bootstrap.example"
+    }
+    if headers != null
+        Object/assign(all, headers)
+    if input == null
+        input = {}
+    return chain fetch("http://127.0.0.1:${port}${url}", {
+        method: "POST"
+        headers: all
+        body: to_json(input)
+    })
+      then(res)
+        return chain res.json()
+          then(body)
+            capture res
+            cookie = res.headers.get("set-cookie")
+            if cookie != null
+                cookie = cookie.split(";")[0]
+            return {
+                status: res.status
+                body: body
+                token: res.headers.get("x-lango-token")
+                cookie: cookie
+                session: res.headers.get("x-lango-session")
+            }
+
+signed(token, changes = null, key = null)
+    decoded = jwt/default/decode(token, {
+        complete: true
+    })
+    claims = decoded.payload
+    if changes != null
+        Object/assign(claims, changes)
+    if key == null
+        key = "bootstrap-tests-signing-key-at-least-32-characters"
+    return jwt/default/sign(claims, key, {
+        algorithm: "HS256"
+        header: decoded.header
+    })
+
+expired(token, claims = null)
+    now = Math/floor(Date/now() / 1000)
+    values = {
+        iat: now - 20
+        exp: now - 1
+    }
+    if claims != null
+        Object/assign(values, claims)
+    return signed(token, values)
+
+test "JWT-only startup keeps opaque token compatibility and classifies expiration after verification"
+    definition = builder()
+    server = definition.build()
+    state = {}
+    return chain server.start()
+      then(address)
+        capture state
+        state.port = address.port
+        return call(state.port, null, "/", {
+            marker: "preserved"
+        })
+      then(first)
+        capture state
+        state.first = first
+        assert first.status == 200
+        return call(state.port, {
+            "X-Lango-Startup-Token": first.token
+        })
+      then(result)
+        capture state
+        assert result.status == 200
+        assert result.body.clientId == state.first.body.clientId
+        assert result.body.marker == "preserved"
+        return call(state.port, {
+            "X-Lango-Startup-Token": expired(state.first.token)
+        })
+      then(result)
+        capture state
+        assert result.status == 401 and result.body.error == "SessionExpired"
+        assert result.session == "expired" and result.token == null
+        wrong = expired(state.first.token, {
+            iss: "wrong-issuer"
+        })
+        return call(state.port, {
+            Authorization: "Bearer ${wrong}"
+        }, "/plain")
+      then(result)
+        capture state
+        assert result.status == 401 and result.body.error == "Unauthorized" and result.session == null
+        return call(state.port, {
+            Authorization: "Bearer ${signed(state.first.token, null, 'another-signing-key-at-least-32-characters')}"
+        }, "/plain")
+      then(result)
+        capture state
+        assert result.status == 401 and result.session == null
+        return call(state.port, {
+            "X-Lango-Startup-Token": state.first.token
+        }, "/plain")
+      then(result)
+        assert result.status == 400 and result.body.error == "InvalidStartupRequest"
+      finally
+        capture server
+        return server.close()
+
+test "cookie bootstrap crosses replicas and restores only live grants with original password freshness"
+    file = path/resolve(".test-output/bootstrap-${crypto/randomUUID()}.sqlite")
+    database = {
+        type: "sqlite"
+        file: file
+        busyTimeoutMs: 5000
+    }
+    first = builder(database)
+    second = builder(database)
+    state = {
+        database: new Database(database, process.cwd())
+        first: first.build()
+        second: second.build()
+        authenticatedAt: Date/now() - 300000
+    }
+    return chain state.database.open()
+      then(ignored)
+        capture state
+        initialize(state)
+        return state.first.start()
+      then(address)
+        capture state
+        state.a = address.port
+        return state.second.start()
+      then(address)
+        capture state
+        state.b = address.port
+        return call(state.a, null, "/", {
+            marker: "must-not-be-restored"
+        })
+      then(result)
+        capture state
+        assert result.status == 200 and result.cookie != null
+        state.client = result
+        setGrant(state, true)
+        stale = expired(result.token, {
+            auth: "login, admin"
+        })
+        return call(state.b, {
+            Cookie: result.cookie
+            "X-Lango-Startup-Token": stale
+        })
+      then(result)
+        capture state
+        assert result.status == 200 and result.body.clientId == state.client.body.clientId
+        assert result.body.userId == "alice" and result.body.authenticatedAt == state.authenticatedAt
+        assert result.body.policies.length == 1 and result.body.policies[0] == "login"
+        assert result.body.marker == null
+        state.restored = result
+        return call(state.a, {
+            Cookie: result.cookie
+            Authorization: "Bearer ${result.token}"
+        }, "/recent")
+      then(result)
+        capture state
+        assert result.status == 403 and result.body.error == "ReauthenticationRequired"
+        return call(state.b, {
+            Cookie: state.client.cookie
+            Authorization: "Bearer ${expired(state.client.token)}"
+        })
+      then(result)
+        capture state
+        assert result.status == 401 and result.session == "expired"
+        return call(state.a, {
+            "X-Lango-Startup-Token": state.restored.token
+        })
+      then(result)
+        capture state
+        assert result.status == 200 and result.body.clientId != state.client.body.clientId
+        assert result.body.userId == null and result.body.policies.length == 0
+        state.other = result
+        return call(state.b, {
+            Cookie: result.cookie
+            Authorization: "Bearer ${state.restored.token}"
+        })
+      then(result)
+        capture state
+        assert result.status == 401 and result.body.error == "ClientProofRequired"
+        return call(state.a, {
+            Cookie: state.other.cookie
+            "X-Lango-Startup-Token": state.restored.token
+        })
+      then(result)
+        capture state
+        assert result.status == 200 and result.body.clientId == state.other.body.clientId
+        assert result.body.userId == null and result.body.policies.length == 0
+        setGrant(state, false)
+        return call(state.a, {
+            Cookie: state.client.cookie
+            "X-Lango-Startup-Token": state.restored.token
+        })
+      then(result)
+        capture state
+        assert result.status == 200 and result.body.clientId == state.client.body.clientId
+        assert result.body.userId == null and result.body.policies.length == 0
+        setBanned(state)
+        return call(state.b, {
+            Cookie: state.client.cookie
+        })
+      then(result)
+        capture state
+        assert result.status == 401 and result.token == null and result.cookie == null
+        expireCookie(state)
+        return call(state.a, {
+            Cookie: state.client.cookie
+            "X-Lango-Startup-Token": state.restored.token
+        })
+      then(result)
+        capture state
+        assert result.status == 401 and result.body.error == "ClientCookieRejected"
+        assert result.token == null and result.cookie == null
+        assertRegistrations(state)
+      finally
+        capture state
+        return chain state.first.close()
+          finally
+            capture state
+            return state.second.close()
+          finally
+            capture state
+            state.database.close()
+      finally
+        capture file
+        capture fs
+        for ["", "-wal", "-shm"] as suffix
+            fs/rmSync("${file}${suffix}", {
+                force: true
+            })
+
+initialize(state)
+    context db = state.database.scope()
+    try
+        row = SQL
+            create table bootstrap_clients (
+                client_id text primary key, user_id text, authenticated_at bigint,
+                active integer not null, banned integer not null, validations integer not null
+            )
+        row.execute()
+    finally
+        db.finish()
+
+setGrant(state, active)
+    context db = state.database.scope()
+    try
+        row = SQL
+            update bootstrap_clients set user_id = 'alice', authenticated_at = :at, active = :active where client_id = :id
+        row.at = state.authenticatedAt
+        row.active = 0
+        if active
+            row.active = 1
+        row.id = state.client.body.clientId
+        row.execute()
+    finally
+        db.finish()
+
+setBanned(state)
+    context db = state.database.scope()
+    try
+        row = SQL
+            update bootstrap_clients set banned = 1 where client_id = :id
+        row.id = state.client.body.clientId
+        row.execute()
+    finally
+        db.finish()
+
+expireCookie(state)
+    context db = state.database.scope()
+    try
+        row = SQL
+            update _lango_clients set expires_at = :now where client_id = :id
+        row.now = Date/now() - 1
+        row.id = state.client.body.clientId
+        row.execute()
+    finally
+        db.finish()
+
+assertRegistrations(state)
+    context db = state.database.scope()
+    try
+        row = SQL
+            select count(*) as total, sum(validations) as checks from bootstrap_clients
+        row.execute()
+        assert row.next() and row.total == 2 and row.checks >= 4
+    finally
+        db.finish()
+
+test "bootstrap middleware cannot weaken protected or wildcard routes"
+    pending = Promise/resolve(null)
+    pending = invalidBootstrap(pending, "/protected", "login", 0)
+    return invalidBootstrap(pending, "/wild/*", "anonymous", 0)
+
+invalidBootstrap(pending, path, policy, seconds)
+    definition = builder()
+    definition.endpoint({
+        path: path
+        module: fixture()
+        handler: "inspect"
+        policy: policy
+        reauthSeconds: seconds
+        middleware: "start"
+    })
+    server = definition.build()
+    state = {
+        started: false
+    }
+    return chain pending
+      then(ignored)
+        capture server
+        return server.start()
+      then(ignored)
+        capture state
+        Object/assign(state, {
+            started: true
+        })
+        throw "Unexpected bootstrap startup success"
+      catch(problem)
+        capture state
+        assert !state.started
+      finally
+        capture server
+        return server.close()

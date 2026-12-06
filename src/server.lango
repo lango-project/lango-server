@@ -2,7 +2,7 @@ import "./policy"
     resolvePolicies(routes, registry)
 import "./trace"
     trace(message)
-    responseLog(id, method, path, status)
+    responseLog(id, method, path, status, session = null)
 import "./longpoll_broker"
     class LongpollBroker
 import "./longpoll_session"
@@ -255,7 +255,7 @@ Server:trackResponse(req, res)
                     return null
                 state.done = true
                 if res.writableFinished
-                    responseLog(res.langoRequestId, req.method, target, res.statusCode)
+                    responseLog(res.langoRequestId, req.method, target, res.statusCode, res.langoSession)
                   else
                       trace("HTTP ${req.method} ${target} connection closed before response completed")
                 record.active = record.active - 1
@@ -580,6 +580,7 @@ write(res, result)
     if res.destroyed or res.writableEnded
         return null
     try
+        res.langoSession = result.headers["x-lango-session"]
         res.writeHead(result.status, result.headers)
         res.end(result.body)
     catch error
