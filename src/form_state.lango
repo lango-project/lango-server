@@ -1,0 +1,125 @@
+import js "node:crypto" as crypto
+import js global Buffer
+import js global Object
+
+export class FormStates(settings)
+    methods
+        open(encoded, claims)
+        protect(data, claims)
+        binding(claims)
+
+export class FormState(codec, data, encoded = null)
+    methods
+        get(name)
+        set(name, value)
+        clear()
+        snapshot()
+        protect(data)
+        publish(previous, current)
+
+FormStates(settings)
+    @settings = settings
+
+FormStates:binding(claims)
+    return to_json({
+        clientId: claims.clientId
+        sessionId: claims.sessionId
+        userId: claims.userId
+        grantId: claims.grantId
+    })
+
+FormStates:key(id)
+    keys = @settings.keys
+    if !Object/hasOwn(keys, id)
+        throw "InvalidFormState"
+    return crypto/createHmac("sha256", keys[id]).update("lango-server/form-state/v1").digest()
+
+FormStates:aad()
+    return Buffer/from(to_json({
+        purpose: "lango-server/form-state/v1"
+        issuer: @settings.issuer
+        audience: @settings.audience
+    }))
+
+FormStates:open(encoded, claims)
+    if encoded == null
+        return new FormState(@this, {})
+    try
+        if !is_string(encoded) or encoded.length > 8192
+            throw "InvalidFormState"
+        parts = encoded.split(".")
+        if parts.length != 5 or parts[0] != "fs1"
+            throw "InvalidFormState"
+        id = Buffer/from(parts[1], "base64url").toString("utf8")
+        nonce = Buffer/from(parts[2], "base64url")
+        tag = Buffer/from(parts[4], "base64url")
+        if nonce.length != 12 or tag.length != 16
+            throw "InvalidFormState"
+        cipher = crypto/createDecipheriv("aes-256-gcm", key(id), nonce)
+        cipher.setAAD(aad())
+        cipher.setAuthTag(tag)
+        chunks = [cipher.update(Buffer/from(parts[3], "base64url")), cipher.final()]
+        text = Buffer/concat(chunks).toString("utf8")
+        data = from_json(text)
+        if !is_object(data) or is_array(data) or data.binding != binding(claims) or !is_object(data.values) or is_array(data.values)
+            throw "InvalidFormState"
+        return new FormState(@this, data.values, encoded)
+    catch error
+        throw "InvalidFormState"
+
+FormStates:protect(data, claims)
+    if !is_object(data) or is_array(data)
+        throw "Form state must be a map"
+    text = to_json({
+        binding: binding(claims)
+        values: data
+    })
+    if Buffer/byteLength(text, "utf8") > 4096
+        throw "Form state exceeds 4096 bytes"
+    id = @settings.activeKeyId
+    nonce = crypto/randomBytes(12)
+    cipher = crypto/createCipheriv("aes-256-gcm", key(id), nonce)
+    cipher.setAAD(aad())
+    chunks = [cipher.update(text, "utf8"), cipher.final()]
+    body = Buffer/concat(chunks).toString("base64url")
+    tag = cipher.getAuthTag().toString("base64url")
+    keyId = Buffer/from(id).toString("base64url")
+    return "fs1.${keyId}.${nonce.toString('base64url')}.${body}.${tag}"
+
+FormState(codec, data, encoded = null)
+    @codec = codec
+    @values = from_json(to_json(data))
+    @original = to_json(@values)
+    @encoded = encoded
+
+FormState:get(name)
+    if !Object/hasOwn(@values, name)
+        return null
+    return from_json(to_json(@values[name]))
+
+FormState:set(name, value)
+    if !is_string(name) or name == "" or name == "__proto__" or name == "constructor" or name == "prototype"
+        throw "Invalid form state field"
+    @values[name] = from_json(to_json(value))
+    return @this
+
+FormState:clear()
+    @values = {}
+    return @this
+
+FormState:snapshot()
+    return from_json(to_json(@values))
+
+FormState:protect(data)
+    context token
+    return @codec.protect(data, token.snapshot())
+
+FormState:publish(previous, current)
+    if @codec.binding(previous) != @codec.binding(current)
+        clear()
+        @encoded = null
+    if @encoded == null and Object/keys(@values).length == 0
+        return null
+    if @encoded != null and to_json(@values) == @original
+        return @encoded
+    return @codec.protect(@values, current)

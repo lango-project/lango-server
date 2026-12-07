@@ -353,10 +353,10 @@ To integrate it:
 4. Configure the optional UI `needLogin` handler for missing login or stale
    authentication. After verified credentials, update the shared timestamp and
    emit `loginSatisfied()`. Only a marked pre-handler challenge can replay once.
-5. Cookie rotation makes other open forms/tabs' old JWT proofs stale. Forms sharing
-   an identical token update together; distinct scopes require an explicit reload.
-   Lango Client now notifies other same-origin tabs and keeps their inputs visible
-   behind an explicit reload notice; it never merges distinct token claims.
+5. Cookie rotation replaces the page token used by all its forms. Protected form
+   metadata is separate; identity changes clear older state. Other same-origin
+   tabs retain their drafts behind an explicit reload notice. Form-specific data
+   belongs in formState, not custom authentication claims.
 6. A guarded response must remain serializable before transaction commit. Do not
    wrap arbitrary async work or live UI Control objects with the sample's synchronous
    JSON transaction helper unchanged; convert the UI result inside its proper wrapper.

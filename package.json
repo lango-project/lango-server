@@ -1,6 +1,6 @@
 {
   "name": "@lango-project/lango-server",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "A small JSON HTTP server for Lango applications.",
   "type": "module",
   "license": "Apache-2.0",
@@ -33,7 +33,7 @@
     "clean": "lango run tools/clean.lango",
     "build:clean": "npm run clean && npm run build",
     "build": "lango build --project",
-    "test": "npm run build && lango build src/test/handlers.lango --out .test-output/handlers.mjs && lango build src/test/sql_handlers.lango --out .test-output/sql_handlers.mjs && lango build src/test/middleware_handlers.lango --out .test-output/middleware_handlers.mjs && lango build src/test/execution_handlers.lango --out .test-output/execution_handlers.mjs && lango test src/test/executor.lango --build-dir .test-output/executor && lango test src/test/jobs.lango --build-dir .test-output/jobs && lango test src/test/database.lango --build-dir .test-output/database && lango test src/test/unit.lango --build-dir .test-output/unit && lango test src/test/route_parameters.lango --build-dir .test-output/route-parameters && lango test src/test/http.lango --build-dir .test-output/http && lango test src/test/middleware.lango --build-dir .test-output/middleware && lango test src/test/static.lango --build-dir .test-output/static && lango test src/test/standalone.lango --build-dir .test-output/standalone && npm run test:security && npm run test:bootstrap",
+    "test": "npm run build && lango build src/test/handlers.lango --out .test-output/handlers.mjs && lango build src/test/sql_handlers.lango --out .test-output/sql_handlers.mjs && lango build src/test/middleware_handlers.lango --out .test-output/middleware_handlers.mjs && lango build src/test/execution_handlers.lango --out .test-output/execution_handlers.mjs && lango test src/test/executor.lango --build-dir .test-output/executor && lango test src/test/jobs.lango --build-dir .test-output/jobs && lango test src/test/database.lango --build-dir .test-output/database && lango build src/test/form_state_handlers.lango --out .test-output/form_state_handlers.mjs && lango test src/test/form_state.lango --build-dir .test-output/form-state && lango test src/test/unit.lango --build-dir .test-output/unit && lango test src/test/route_parameters.lango --build-dir .test-output/route-parameters && lango test src/test/http.lango --build-dir .test-output/http && lango test src/test/middleware.lango --build-dir .test-output/middleware && lango test src/test/static.lango --build-dir .test-output/static && lango test src/test/standalone.lango --build-dir .test-output/standalone && npm run test:security && npm run test:bootstrap",
     "start": "node dist/cli/server.mjs examples/application",
     "prepack": "npm run build:clean",
     "test:postgres": "lango build src/test/sql_handlers.lango --out .test-output/sql_handlers.mjs && lango test src/test/database.lango --build-dir .test-output/database-postgres",
@@ -42,7 +42,8 @@
     "test:middleware": "lango build src/test/handlers.lango --out .test-output/handlers.mjs && lango build src/test/middleware_handlers.lango --out .test-output/middleware_handlers.mjs && lango test src/test/middleware.lango --build-dir .test-output/middleware",
     "test:security": "lango build examples/security/handlers.lango --out .test-output/security-handlers.mjs && lango build examples/security/setup.lango --out examples/security/dist/setup.mjs --executable && lango test src/test/security.lango --build-dir .test-output/security",
     "test:jobs": "npm run build && lango build src/test/handlers.lango --out .test-output/handlers.mjs && lango test src/test/jobs.lango --build-dir .test-output/jobs",
-    "test:executor": "npm run build && lango build src/test/execution_handlers.lango --out .test-output/execution_handlers.mjs && lango test src/test/executor.lango --build-dir .test-output/executor"
+    "test:executor": "npm run build && lango build src/test/execution_handlers.lango --out .test-output/execution_handlers.mjs && lango test src/test/executor.lango --build-dir .test-output/executor",
+    "test:form-state": "npm run build && lango build src/test/form_state_handlers.lango --out .test-output/form_state_handlers.mjs && lango test src/test/form_state.lango --build-dir .test-output/form-state"
   },
   "dependencies": {
     "jsonwebtoken": "^9.0.3",

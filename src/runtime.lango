@@ -28,6 +28,8 @@ import "./token"
     class Token
 import "./tokens"
     class Tokens
+import "./form_state"
+    class FormStates
 import "./response"
     class Response
 import "./http_failure"
@@ -55,6 +57,7 @@ Runtime(definition)
     @routes = []
     @events = {}
     @tokens = new Tokens(definition.settings)
+    @formStates = new FormStates(definition.settings)
     @loader = new ModuleLoader()
     @queueFactory = null
     @middlewares = Object/create(null)
@@ -284,6 +287,15 @@ Runtime:process(task, route, input, claims, fresh, restored)
     context log
     context db
     context token = new Token(claims)
+    state = null
+    try
+        state = @formStates.open(request.headers["x-lango-form-state"], claims)
+    catch error
+        closeScope(db, false)
+        closeClientScope()
+        log.warn("${requestIdentity(request.id, token)} Invalid form state")
+        return failure(400, "InvalidFormState")
+    context formState = state
     sender = null
     try
         sender = queueSender()
@@ -364,12 +376,17 @@ Runtime:process(task, route, input, claims, fresh, restored)
         body = JSON/stringify(output)
         if !is_string(body)
             throw "Handler result is not JSON serializable"
-        closeScope(db, true)
         result = response.result(body)
         updated = tokenClaims(token, claims, result.status < 400)
+        protectedState = formState.publish(claims, updated)
+        closeScope(db, true)
         encoded = signResponse(updated)
         result = response.result(body)
         result.headers["x-lango-token"] = encoded
+        if protectedState != null
+            result.headers["x-lango-form-state"] = protectedState
+        if @formStates.binding(claims) != @formStates.binding(updated)
+            result.headers["x-lango-identity-change"] = "1"
         if result.status < 400 and authenticationChanged(claims, updated)
             result.headers["x-lango-auth-change"] = "v1:${crypto/randomUUID()}"
         if task.internal != true and @definition.settings.requestEvent and "request" in @events

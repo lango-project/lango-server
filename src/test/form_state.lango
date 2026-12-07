@@ -1,0 +1,217 @@
+import js "@lango-project/lango-server" as api
+import js "node:path" as path
+import js global fetch
+import "../form_state"
+    class FormStates
+import "../options"
+    options(root, supplied = null)
+import js global process
+import js global Object
+import js global Buffer
+
+settings()
+    return options(process.cwd(), {
+        keys: {
+            first: "first-form-state-test-key-at-least-32-characters"
+            second: "second-form-state-test-key-at-least-32-characters"
+        }
+        activeKeyId: "first"
+    })
+
+claims()
+    return {
+        clientId: "client"
+        sessionId: "page"
+        userId: "user"
+        grantId: "grant"
+    }
+
+rejects(codec, value, owner)
+    rejected = false
+    try
+        codec.open(value, owner)
+    catch error
+        assert error == "InvalidFormState"
+        rejected = true
+    assert rejected
+    return null
+
+test "replicas decrypt form state without storing it or tying it to JWT expiry"
+    first = new FormStates(settings())
+    second = new FormStates(settings())
+    owner = claims()
+    blob = first.protect({
+        recordId: "private-record"
+        nested: {
+            values: [1, null, "text"]
+        }
+    }, owner)
+    assert !blob.includes("private-record")
+    owner.iat = 100
+    owner.exp = 200
+    state = second.open(blob, owner)
+    assert state.get("recordId") == "private-record"
+    nested = state.get("nested")
+    assert nested.values[2] == "text"
+    assert state.publish(owner, owner) == blob
+    copy = state.get("nested")
+    copy.values.add("changed")
+    nested = state.get("nested")
+    assert nested.values.length == 3
+    state.set("recordId", "changed")
+    changed = state.publish(owner, owner)
+    assert changed != blob
+    assert first.open(changed, owner).get("recordId") == "changed"
+
+test "state authentication rejects byte changes malformed input and foreign bindings"
+    codec = new FormStates(settings())
+    owner = claims()
+    blob = codec.protect({
+        id: 7
+    }, owner)
+    parts = blob.split(".")
+    bytes = Buffer/from(parts[3], "base64url")
+    bytes[0] = (bytes[0] + 1) % 256
+    parts[3] = bytes.toString("base64url")
+    rejects(codec, parts.join("."), owner)
+    for ["bad", "", "fs1.a.b.c.d", 7] as value
+        rejects(codec, value, owner)
+    for ["clientId", "sessionId", "userId", "grantId"] as field
+        other = Object/assign({}, owner)
+        other[field] = "foreign"
+        rejects(codec, blob, other)
+    config = settings()
+    config.issuer = "other-application"
+    rejects(new FormStates(config), blob, owner)
+
+test "old keys read unchanged packets while removed keys reject them"
+    config = settings()
+    first = new FormStates(config)
+    blob = first.protect({
+        id: 1
+    }, claims())
+    config.activeKeyId = "second"
+    rotated = new FormStates(config)
+    state = rotated.open(blob, claims())
+    assert state.publish(claims(), claims()) == blob
+    config.keys = {
+        second: config.keys.second
+    }
+    rejects(new FormStates(config), blob, claims())
+
+test "changing identity clears protected data and oversized data fails before publish"
+    codec = new FormStates(settings())
+    owner = claims()
+    blob = codec.protect({
+        id: 1
+    }, owner)
+    state = codec.open(blob, owner)
+    other = Object/assign({}, owner, {
+        userId: "another"
+    })
+    assert codec.open(state.publish(owner, other), other).get("id") == null
+    character = "x"
+    state.set("large", character.repeat(5000))
+    rejected = false
+    try
+        state.publish(other, other)
+    catch error
+        rejected = true
+    assert rejected
+
+
+replica()
+    builder = new api/Builder(process.cwd())
+    builder.configure({
+        port: 0
+        workers: 1
+        key: "distributed-form-state-key-at-least-32-characters"
+    })
+    for ["write", "read", "login"] as handler
+        builder.endpoint({
+            path: "/${handler}"
+            module: path/resolve(".test-output/form_state_handlers.mjs")
+            handler: handler
+            policy: "anonymous"
+        })
+    return builder.build()
+
+call(address, route, input = null, token = null, state = null)
+    headers = {
+        "Content-Type": "application/json"
+    }
+    if token != null
+        headers.Authorization = "Bearer ${token}"
+    if state != null
+        headers["X-Lango-Form-State"] = state
+    if input == null
+        input = {}
+    return chain fetch("http://127.0.0.1:${address.port}/${route}", {
+        method: "POST"
+        headers: headers
+        body: to_json(input)
+    })
+      then(res)
+        return chain res.json()
+          then(body)
+            capture res
+            return {
+                status: res.status
+                body: body
+                token: res.headers.get("x-lango-token")
+                formState: res.headers.get("x-lango-form-state")
+                identityChange: res.headers.get("x-lango-identity-change")
+            }
+
+test "HTTP form state crosses workers and rejects foreign clients and previous identities"
+    state = {
+        first: replica()
+        second: replica()
+    }
+    return chain state.first.start()
+      then(address)
+        capture state
+        state.a = address
+        return state.second.start()
+      then(address)
+        capture state
+        state.b = address
+        return call(state.a, "write", {
+            recordId: "private-record"
+        })
+      then(packet)
+        capture state
+        assert packet.status == 200 and packet.body.recordId == "private-record"
+        state.original = packet
+        return call(state.b, "read", {}, packet.token, packet.formState)
+      then(packet)
+        capture state
+        assert packet.status == 200 and packet.body.recordId == "private-record"
+        assert packet.formState == state.original.formState
+        return call(state.b, "read")
+      then(packet)
+        capture state
+        return call(state.a, "read", {}, packet.token, state.original.formState)
+      then(packet)
+        capture state
+        assert packet.status == 400 and packet.body.error == "InvalidFormState"
+        return call(state.a, "login", {
+            userId: "alice"
+        }, state.original.token, state.original.formState)
+      then(packet)
+        capture state
+        assert packet.status == 200 and packet.identityChange == "1"
+        state.signedIn = packet
+        return call(state.b, "read", {}, packet.token, state.original.formState)
+      then(packet)
+        capture state
+        assert packet.status == 400 and packet.body.error == "InvalidFormState"
+        return call(state.b, "read", {}, state.signedIn.token, state.signedIn.formState)
+      then(packet)
+        assert packet.status == 200 and packet.body.recordId == null
+      finally
+        capture state
+        return chain state.first.close()
+          finally
+            capture state
+            return state.second.close()

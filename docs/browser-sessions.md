@@ -58,9 +58,10 @@ After signature, issuer, audience and claim-shape checks, an expired token yield
 not receive this marker. Expiration detected while completing a request uses the
 same result. Never infer that a failed response proves no side effect committed.
 
-Lango Client freezes forms sharing that exact token, cancels their activities
-and queued sends, and keeps their existing values visible. Unrelated tokens keep
-working. Late responses and Ping renewals cannot revive frozen forms. The user
+Lango Client uses one token per page. Expiration of the current page token
+freezes its forms, cancels activities and queued sends, and preserves visible
+values. A late expiration response for a superseded token does not freeze the
+current page. Late responses and Ping renewals cannot revive frozen forms. The user
 gets an explicit Reload page action; the original business request is not
 automatically repeated. Reload starts a new bootstrap; it does not replay the old
 form submission or promise to preserve the draft after navigation.
@@ -69,8 +70,8 @@ cannot forward the startup hint or implicitly replay a POST. UI navigation uses
 the explicit server commands instead.
 
 The client removes only stored values equal to the expired token. A newer token
-from another form or authentication generation is retained. Ping results can also
-carry `reason: "SessionExpired"` for an individual expired token.
+from a newer response or authentication generation is retained. Page Ping uses
+the same expiration response as ordinary requests.
 
 Expected expiration produces one informational HTTP completion record containing
 the request ID and `reason=SessionExpired`. Signature, cookie, origin, validation
@@ -94,3 +95,5 @@ client configuration enabled behind the TLS ingress.
 HTTP/JWT-only development still rejects expired tokens and requires an explicit
 reload. Without a valid persistent cookie it cannot securely recover the previous
 anonymous clientId or remembered login from an expired JWT or a localStorage ID.
+
+Form-specific metadata is separate from authentication. See [Protected form state](form-state.md).

@@ -1,0 +1,20 @@
+export write(input)
+export read(input)
+export login(input)
+
+write(input)
+    context formState
+    formState.set("recordId", input.recordId)
+    return read(input)
+
+read(input)
+    context formState
+    return {
+        recordId: formState.get("recordId")
+    }
+
+login(input)
+    context token
+    token.set("userId", input.userId)
+    token.addPolicy("login")
+    return {}
