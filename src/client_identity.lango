@@ -4,6 +4,7 @@ import js global Object
 import js global Number
 import js global RegExp
 import js global Buffer
+import js global URL
 
 export clientOptions(spec, database, origin)
 export class ClientIdentity(settings, database)
@@ -18,14 +19,26 @@ clientOptions(spec, database, origin)
     if !is_object(spec) or is_array(spec)
         throw "Client configuration must be an object"
     for Object/keys(spec) as name
-        if name != "maxAgeSeconds"
+        if name not in ["maxAgeSeconds", "allowHttpLoopback"]
             throw "Unknown client option: ${name}"
     if database == null
         throw "Managed client identity requires a database"
     if database.type == "sqlite" and database.file == ":memory:"
         throw "Managed client identity requires persistent database storage"
-    if origin == null or !origin.required or !origin.url.startsWith("https:")
+    if spec.allowHttpLoopback != null and spec.allowHttpLoopback != true and spec.allowHttpLoopback != false
+        throw "Client allowHttpLoopback must be boolean"
+    if origin == null or !origin.required
         throw "Managed client identity requires a required HTTPS origin"
+    secure = origin.url.startsWith("https:")
+    cookieName = "__Host-lango-client"
+    if !secure
+        url = new URL(origin.url)
+        if spec.allowHttpLoopback != true or url.protocol != "http:" or url.hostname not in ["localhost", "127.0.0.1", "[::1]"]
+            throw "HTTP client identity requires explicit loopback configuration"
+        port = url.port
+        if port == ""
+            port = "80"
+        cookieName = "lango-client-loopback-${port}"
     lifetime = spec.maxAgeSeconds
     if lifetime == null
         lifetime = 2592000
@@ -35,6 +48,8 @@ clientOptions(spec, database, origin)
         throw "Client maxAgeSeconds must be between 1 and 31536000"
     return {
         maxAgeSeconds: lifetime
+        secure: secure
+        cookieName: cookieName
     }
 
 ClientIdentity(settings, database)
@@ -63,7 +78,7 @@ ClientIdentity:initialize()
 
 ClientIdentity:begin(claims, tokens)
     context response
-    value = readCookie()
+    value = readCookie(@settings.cookieName)
     if value == null and claims != null
         response.reject(401, "ClientProofRequired")
     hash = null
@@ -137,13 +152,16 @@ ClientIdentity:publish(identity, claims, response, tokens)
               row.execute()
               if !row.next()
                   response.reject(401, "ClientProofRequired")
-        response.header("Set-Cookie", "__Host-lango-client=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${@settings.maxAgeSeconds}")
+        secure = ""
+        if @settings.secure
+            secure = "; Secure"
+        response.header("Set-Cookie", "${@settings.cookieName}=${value}; Path=/${secure}; HttpOnly; SameSite=Strict; Max-Age=${@settings.maxAgeSeconds}")
     finally
         db.finish()
     identity.closed = true
     return encoded
 
-readCookie()
+readCookie(name)
     context request
     context response
     headers = request.headers
@@ -156,7 +174,7 @@ readCookie()
     for header.split(";") as part
         pair = part.trim()
         index = pair.indexOf("=")
-        if index >= 0 and pair.slice(0, index) == "__Host-lango-client"
+        if index >= 0 and pair.slice(0, index) == name
             if found != null
                 response.reject(400, "InvalidCookie")
             found = pair.slice(index + 1)

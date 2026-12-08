@@ -1009,3 +1009,25 @@ test "Builder loads deployment explicitly and validates later overrides"
             recursive: true
             force: true
         })
+
+
+test "HTTP browser identity is opt-in and restricted to exact loopback origins"
+    for ["http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"] as url
+        configured = options(process.cwd(), {
+            key: "01234567890123456789012345678901"
+            client: {allowHttpLoopback: true}
+            database: {type: "sqlite", file: "data/test.sqlite"}
+            origin: {url: url, required: true}
+        })
+        assert configured.client.secure == false
+        assert configured.client.cookieName == "lango-client-loopback-3000"
+    for ["http://app.example", "http://localhost.attacker.example", "http://192.168.1.1", "http://127.0.0.2"] as url
+        action = ()
+            capture url
+            options(process.cwd(), {
+                key: "01234567890123456789012345678901"
+                client: {allowHttpLoopback: true}
+                database: {type: "sqlite", file: "data/test.sqlite"}
+                origin: {url: url, required: true}
+            })
+        expectFailure(action)

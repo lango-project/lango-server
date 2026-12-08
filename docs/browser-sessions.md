@@ -97,3 +97,16 @@ reload. Without a valid persistent cookie it cannot securely recover the previou
 anonymous clientId or remembered login from an expired JWT or a localStorage ID.
 
 Form-specific metadata is separate from authentication. See [Protected form state](form-state.md).
+
+
+## Local HTTP development
+
+Managed identity can be explicitly enabled on `http://localhost`,
+`http://127.0.0.1` or `http://[::1]` using
+`client: {allowHttpLoopback: true}`. Persistent SQL storage and a required,
+exact origin are still mandatory. Other HTTP hosts are rejected. The local
+cookie is `lango-client-loopback-PORT`, with Path=/, HttpOnly, SameSite=Strict
+and the configured Max-Age; it omits Secure. HTTPS continues to use the
+Secure `__Host-lango-client` cookie. Cookie expiry/revocation and live DB
+binding apply in both modes. The local option is for loopback development;
+it does not enable cleartext browser credentials on network hosts.
