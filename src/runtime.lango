@@ -26,6 +26,8 @@ import js global Date
 import js "node:worker_threads" as threads
 import "./token"
     class Token
+import "./recovery"
+    sameRecoveryContext(previous, current)
 import "./tokens"
     class Tokens
 import "./form_state"
@@ -137,6 +139,7 @@ Runtime:prepareRoute(pending, route)
         capture route
         middleware = null
         bootstrap = false
+        recovery = false
         name = route.middleware
         if name != null
             if !Object/hasOwn(@middlewares, name)
@@ -145,8 +148,11 @@ Runtime:prepareRoute(pending, route)
             specs = @definition.middlewares
             spec = specs[name]
             bootstrap = spec.bootstrap == true
+            recovery = spec.recovery == true
         if bootstrap and (route.policy != "anonymous" or route.reauthSeconds > 0 or route.path.includes("*") or route.path.includes("{") or route.path.includes("}"))
             throw "Bootstrap middleware requires an exact anonymous endpoint without reauthentication"
+        if recovery and (bootstrap or route.policy != "anonymous" or route.reauthSeconds > 0 or route.path.includes("*") or route.path.includes("{") or route.path.includes("}"))
+            throw "Recovery middleware requires an exact anonymous endpoint separate from bootstrap"
         @routes.add({
             path: route.path
             pattern: routePattern(route.path)
@@ -157,6 +163,7 @@ Runtime:prepareRoute(pending, route)
             handler: handler
             middleware: middleware
             bootstrap: bootstrap
+            recovery: recovery
         })
         return null
 
@@ -202,6 +209,7 @@ Runtime:handle(task)
         return failure(403, "OriginRejected")
     matched = match(request.path)
     bootstrap = false
+    selectedRoute = null
     if matched != null
         selectedRoute = matched.route
         bootstrap = selectedRoute.bootstrap == true
@@ -209,14 +217,28 @@ Runtime:handle(task)
     hint = request.headers["x-lango-startup-token"]
     if authorization == null and bootstrap and @clients == null and hint != null
         authorization = "Bearer ${hint}"
+    recovering = request.headers["x-lango-recover"] == "1"
+    if recovering and (@clients == null or matched == null)
+        return failure(401, "RecoveryUnavailable")
+    if recovering
+        selectedRoute = matched.route
+        if selectedRoute.recovery != true or authorization == null
+            return failure(401, "RecoveryUnavailable")
     fresh = authorization == null
+    continuity = null
     claims = null
     try
-        if !fresh
-            claims = @tokens.read(authorization)
+        if recovering
+            continuity = @tokens.continuity(authorization)
+            if !is_string(continuity.sessionId) or continuity.sessionId == ""
+                return failure(401, "RecoveryUnavailable")
+            claims = continuity
+          else
+              if !fresh
+                  claims = @tokens.read(authorization)
     catch error
         if error == "TokenExpired"
-            return expiredSession()
+            return expiredSession(true)
         log.warn("[${request.id}] ${request.method} ${request.path} Authorization rejected before handler: ${errorMessage(error)}")
         return failure(401, "Unauthorized")
     if matched == null
@@ -242,16 +264,20 @@ Runtime:handle(task)
             input[name] = decodeURIComponent(value)
     catch error
         return failure(400, "InvalidPath")
+    if recovering and (Object/keys(input).length != 0 or request.headers["x-lango-form-state"] != null)
+        return failure(400, "InvalidRecoveryRequest")
     context db = @database.scope()
     context clientIdentity = null
     restored = false
     try
         if @clients != null
             context clientIdentity = @clients.begin(claims, @tokens)
-            if bootstrap and !clientIdentity.fresh
+            if (bootstrap or recovering) and !clientIdentity.fresh
                 clientIdentity.claims = @tokens.create(clientIdentity.claims.clientId)
                 clientIdentity.claims.clientProof = clientIdentity.hash
                 clientIdentity.restored = true
+                if recovering
+                    clientIdentity.claims.sessionId = continuity.sessionId
             claims = clientIdentity.claims
             fresh = clientIdentity.fresh
             restored = clientIdentity.restored
@@ -263,6 +289,10 @@ Runtime:handle(task)
             return error.result()
         log.err("[${request.id}] Client identity failed: ${errorDetails(error)}")
         return failure(500, "InternalServerError")
+    if recovering
+        task = Object/assign({}, task, {
+            continuity: continuity
+        })
     return process(task, route, input, claims, fresh, restored)
 
 Runtime:rotateClient()
@@ -311,6 +341,9 @@ Runtime:process(task, route, input, claims, fresh, restored)
         capture fresh
         capture restored
         capture input
+        capture task
+        if task.continuity != null
+            return null
         if fresh
             registration = Object/assign({}, input, {
                 ip: request.remoteAddress
@@ -351,6 +384,20 @@ Runtime:process(task, route, input, claims, fresh, restored)
             return middleware(handler, request.path, input)
         return handler(input)
       then(output)
+        capture task
+        if task.continuity == null
+            return output
+        if !sameRecoveryContext(task.continuity, token.snapshot())
+            response.reject(409, "RecoveryContextChanged")
+        return chain Promise/resolve(validate(true))
+          then(validatedAt)
+            capture output
+            capture claims
+            if is_number(validatedAt)
+                stampValidation(claims, validatedAt)
+            token.renew()
+            return output
+      then(output)
         capture crypto
         capture task
         capture claims
@@ -383,11 +430,14 @@ Runtime:process(task, route, input, claims, fresh, restored)
         encoded = signResponse(updated)
         result = response.result(body)
         result.headers["x-lango-token"] = encoded
+        if task.continuity != null
+            result.headers["x-lango-session"] = "recovered"
+            log.info("${requestIdentity(request.id, token)} Session recovered with existing page context")
         if protectedState != null
             result.headers["x-lango-form-state"] = protectedState
-        if @formStates.binding(claims) != @formStates.binding(updated)
+        if task.continuity == null and @formStates.binding(claims) != @formStates.binding(updated)
             result.headers["x-lango-identity-change"] = "1"
-        if result.status < 400 and authenticationChanged(claims, updated)
+        if task.continuity == null and result.status < 400 and authenticationChanged(claims, updated)
             result.headers["x-lango-auth-change"] = "v1:${crypto/randomUUID()}"
         if task.internal != true and @definition.settings.requestEvent and "request" in @events
             return audit(request.id, result, task.body, body, updated)
@@ -597,9 +647,11 @@ failure(status, code)
         })
     }
 
-expiredSession()
+expiredSession(unprocessed = false)
     result = failure(401, "SessionExpired")
     result.headers["x-lango-session"] = "expired"
+    if unprocessed
+        result.headers["x-lango-retry"] = "unprocessed"
     return result
 
 stampValidation(claims, validatedAt)

@@ -427,6 +427,8 @@ Server:dispatch(req, res, body, authorize = false, token = null, pollResult = nu
         capture record
         if record.expired
             return failure(504, "RequestTimeout")
+        context log
+        log.err("[${record.task.request.id}] Worker request failed: ${errorDetails(error)}")
         return failure(500, "InternalServerError")
       finally
         capture res

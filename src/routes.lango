@@ -99,7 +99,7 @@ Routes:addMiddleware(name, spec)
     if !is_object(spec) or is_array(spec)
         throw "Middleware requires a module and exported handler"
     for spec as key: value
-        if key != "module" and key != "handler" and key != "validate" and key != "bootstrap"
+        if key != "module" and key != "handler" and key != "validate" and key != "bootstrap" and key != "recovery"
             throw "Unknown middleware option: ${key}"
     if !is_string(spec.handler) or spec.handler == ""
         throw "Middleware handler is required"
@@ -112,14 +112,25 @@ Routes:addMiddleware(name, spec)
         bootstrap = false
     if bootstrap != null and !is_bool(bootstrap)
         throw "Middleware bootstrap must be boolean"
+    recovery = spec.recovery
+    if recovery == "true"
+        recovery = true
+    if recovery == "false"
+        recovery = false
+    if recovery != null and !is_bool(recovery)
+        throw "Middleware recovery must be boolean"
+    if recovery == true and bootstrap == true
+        throw "Recovery and bootstrap middleware must be separate"
     @middlewares[name] = {
         module: resolveModule(spec.module, @root)
         handler: spec.handler
         validate: spec.validate
     }
+    middleware = @middlewares[name]
     if bootstrap == true
-        middleware = @middlewares[name]
         middleware.bootstrap = true
+    if recovery == true
+        middleware.recovery = true
     return @this
 
 Routes:middlewares()
@@ -159,6 +170,8 @@ Routes:definitions()
             spec = @middlewares[route.middleware]
             if spec.bootstrap == true
                 route.bootstrap = true
+            if spec.recovery == true
+                route.recovery = true
     return definitions
 
 Routes:events()
@@ -272,7 +285,7 @@ Routes:collect(parent, prefix, inheritedModule, inheritedAuth, directory, stack,
               leaf(tag)
               includeAt(spec, directory, prefix, stack, auth, policy, reauthSeconds)
           case "middleware"
-              attributes(tag, ["name", "module", "handler", "validate", "bootstrap"])
+              attributes(tag, ["name", "module", "handler", "validate", "bootstrap", "recovery"])
               leaf(tag)
               if !allowEvents
                   throw "Middleware declarations are only allowed in the application's root routes.xml"
@@ -281,6 +294,7 @@ Routes:collect(parent, prefix, inheritedModule, inheritedAuth, directory, stack,
                   handler: spec.handler
                   validate: spec.validate
                   bootstrap: spec.bootstrap
+                  recovery: spec.recovery
               })
           case "event"
               attributes(tag, ["name", "module", "handler"])

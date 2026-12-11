@@ -16,5 +16,7 @@ routeInfo(definitions)
         }
         if route.bootstrap == true
             info.bootstrap = true
+        if route.recovery == true
+            info.recovery = true
         result.add(info)
     return result

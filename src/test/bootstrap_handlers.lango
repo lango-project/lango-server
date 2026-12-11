@@ -40,10 +40,17 @@ validate(input)
     return row.next() and row.banned == 0
 
 inspect(input)
+    context formState
     context token
+    if input.page != null
+        token.set("sessionId", input.page)
+    if input.state == true
+        formState.set("private", "retained-draft-context")
     if input.marker != null
         token.set("marker", input.marker)
     return {
+        private: formState.get("private")
+        sessionId: token.get("sessionId")
         clientId: token.clientId?
         userId: token.get("userId")
         authenticatedAt: token.get("authenticatedAt")

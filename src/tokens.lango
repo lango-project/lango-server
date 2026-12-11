@@ -9,6 +9,7 @@ import js global RegExp
 export class Tokens(settings)
     methods
         read(header)
+        continuity(header)
         sign(claims)
         create(clientId = null)
         renew(claims)
@@ -35,7 +36,7 @@ Tokens:create(clientId = null)
         validatedAt: Date/now()
     }
 
-Tokens:read(header)
+Tokens:verified(header)
     settings = @settings
     if !is_string(header) or header.length > 16384 or header.slice(0, 7).toLowerCase() != "bearer " or header.length == 7
         throw "InvalidToken"
@@ -64,9 +65,17 @@ Tokens:read(header)
         throw "InvalidToken"
     if !Number/isSafeInteger(claims.validatedAt) or claims.validatedAt < 0 or claims.validatedAt > Date/now()
         throw "InvalidToken"
+    return claims
+
+Tokens:read(header)
+    claims = verified(header)
     if claims.exp * 1000 <= Date/now()
         throw "TokenExpired"
     return claims
+
+Tokens:continuity(header)
+    # This signed snapshot is continuity evidence, never an authorization result.
+    return verified(header)
 
 Tokens:renew(claims)
     if claims.exp * 1000 <= Date/now()

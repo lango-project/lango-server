@@ -110,3 +110,10 @@ and the configured Max-Age; it omits Secure. HTTPS continues to use the
 Secure `__Host-lango-client` cookie. Cookie expiry/revocation and live DB
 binding apply in both modes. The local option is for loopback development;
 it does not enable cleartext browser credentials on network hosts.
+
+
+Managed-client pages may instead enable [suspended-page recovery](session-recovery.md)
+through marked Ping middleware. This dedicated protocol preserves an existing
+page only after current cookie identity and application authority are rechecked.
+The expiration/reload behavior above remains the fallback for deployments without
+recovery and for rejected continuity.

@@ -1,0 +1,22 @@
+import js global Object
+
+export sameRecoveryContext(previous, current)
+
+policies(value)
+    result = []
+    for value.split(",") as item
+        name = item.trim()
+        if name != "" and !result.includes(name)
+            result.add(name)
+    return result.sort()
+
+sameRecoveryContext(previous, current)
+    if to_json(policies(previous.auth)) != to_json(policies(current.auth))
+        return false
+    names = Object/keys(Object/assign({}, previous, current)).sort()
+    for names as name
+        if name in ["iat", "exp", "validatedAt", "nbf", "iss", "aud", "clientProof", "auth"]
+            continue
+        if to_json(previous[name]) != to_json(current[name])
+            return false
+    return true

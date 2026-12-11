@@ -14,6 +14,7 @@ export register(input)
 export checkRoutes(routes)
 export guard(handler, path, input, represent = null)
 export bootstrap(input)
+export recover(input)
 export whoami(input)
 export guestAction(input)
 export login(input)
@@ -217,6 +218,12 @@ credentials(path, input, client)
     return user
 
 bootstrap(input)
+    return restoreIdentity(true)
+
+recover(input)
+    return restoreIdentity(false)
+
+restoreIdentity(rememberedOnly)
     context token
     context response
     context client
@@ -230,7 +237,7 @@ bootstrap(input)
         user = lockUser(grant.userId)
     if user != null and user.banned
         response.reject(403, "AccountDisabled")
-    if usable(grant, user) and grant.remember
+    if usable(grant, user) and (!rememberedOnly or grant.remember)
         attachGrant(grant, user)
     audit("bootstrap", token.get("userId"), token.get("grantId"), null)
     return identityResult(client)

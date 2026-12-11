@@ -36,6 +36,19 @@ builder(database = null)
                 module: fixture()
                 handler: event
             })
+    if database != null
+        result.addMiddleware("recovery", {
+            module: fixture()
+            handler: "restore"
+            recovery: true
+        })
+        result.endpoint({
+            path: "/recover"
+            module: fixture()
+            handler: "inspect"
+            middleware: "recovery"
+            policy: "anonymous"
+        })
     result.addMiddleware("start", {
         module: fixture()
         handler: handler
@@ -93,6 +106,10 @@ call(port, headers = null, url = "/", input = null)
                 token: res.headers.get("x-lango-token")
                 cookie: cookie
                 session: res.headers.get("x-lango-session")
+                authChange: res.headers.get("x-lango-auth-change")
+                identityChange: res.headers.get("x-lango-identity-change")
+                formState: res.headers.get("x-lango-form-state")
+                retry: res.headers.get("x-lango-retry")
             }
 
 signed(token, changes = null, key = null)
@@ -394,3 +411,136 @@ invalidBootstrap(pending, path, policy, seconds)
       finally
         capture server
         return server.close()
+
+recoveryHeaders(packet, token = null, cookie = null)
+    if token == null
+        token = expired(packet.token)
+    if cookie == null
+        cookie = packet.cookie
+    return {
+        Cookie: cookie
+        Authorization: "Bearer ${token}"
+        "X-Lango-Recover": "1"
+    }
+
+test "managed recovery survives restart preserves sealed form binding and rechecks current authority"
+    database = {
+        type: "sqlite"
+        file: path/resolve(".test-output/recovery-${crypto/randomUUID()}.sqlite")
+        busyTimeoutMs: 5000
+    }
+    state = {
+        database: new Database(database, process.cwd())
+        first: builder(database).build()
+        second: builder(database).build()
+        authenticatedAt: Date/now() - 300000
+    }
+    return chain state.database.open()
+      then(ignored)
+        capture state
+        initialize(state)
+        return state.first.start()
+      then(address)
+        capture state
+        state.a = address.port
+        return call(state.a, null, "/", {
+            page: "test-page-continuity"
+        })
+      then(packet)
+        capture state
+        state.client = packet
+        setGrant(state, true)
+        return call(state.a, {
+            Cookie: packet.cookie
+            "X-Lango-Startup-Token": packet.token
+        }, "/", {
+            page: "test-page-continuity"
+            state: true
+        })
+      then(packet)
+        capture state
+        assert packet.body.userId == "alice"
+        return call(state.a, {
+            Cookie: packet.cookie
+            Authorization: "Bearer ${packet.token}"
+        }, "/plain", {
+            state: true
+        })
+      then(packet)
+        capture state
+        state.original = packet
+        assert packet.status == 200 and packet.formState != null
+        return state.first.close()
+      then(ignored)
+        capture state
+        return state.second.start()
+      then(address)
+        capture state
+        state.b = address.port
+        return call(state.b, recoveryHeaders(state.original), "/recover")
+      then(packet)
+        capture state
+        assert packet.status == 200 and packet.session == "recovered"
+        assert packet.authChange == null and packet.identityChange == null
+        assert packet.body.clientId == state.client.body.clientId
+        assert packet.body.sessionId == "test-page-continuity"
+        assert packet.body.authenticatedAt == state.authenticatedAt
+        state.recovered = packet
+        return call(state.b, {
+            Cookie: packet.cookie
+            Authorization: "Bearer ${packet.token}"
+            "X-Lango-Form-State": state.original.formState
+        }, "/plain")
+      then(packet)
+        capture state
+        assert packet.status == 200 and packet.body.private == "retained-draft-context"
+        assert packet.formState == state.original.formState
+        return call(state.b, {
+            Authorization: "Bearer ${expired(state.original.token)}"
+        }, "/recover")
+      then(packet)
+        capture state
+        assert packet.status == 401 and packet.session == "expired" and packet.retry == "unprocessed"
+        return call(state.b, {
+            Authorization: "Bearer ${expired(state.original.token)}"
+            "X-Lango-Recover": "1"
+        }, "/recover")
+      then(packet)
+        capture state
+        assert packet.status == 401 and packet.token == null
+        return call(state.b)
+      then(packet)
+        capture state
+        return call(state.b, recoveryHeaders(state.original, null, packet.cookie), "/recover")
+      then(packet)
+        capture state
+        assert packet.status == 401 and packet.token == null
+        stale = expired(state.original.token, {
+            auth: "login, admin"
+        })
+        return call(state.b, recoveryHeaders(state.original, stale), "/recover")
+      then(packet)
+        capture state
+        assert packet.status == 409 and packet.body.error == "RecoveryContextChanged"
+        setGrant(state, false)
+        return call(state.b, recoveryHeaders(state.original), "/recover")
+      then(packet)
+        capture state
+        assert packet.status == 409 and packet.token == null
+        setGrant(state, true)
+        setBanned(state)
+        return call(state.b, recoveryHeaders(state.original), "/recover")
+      then(packet)
+        capture state
+        assert packet.status == 401 and packet.token == null
+        expireCookie(state)
+        return call(state.b, recoveryHeaders(state.original), "/recover")
+      then(packet)
+        assert packet.status == 401 and packet.token == null
+      finally
+        capture state
+        state.database.close()
+        return chain state.first.close()
+          finally
+            capture state
+            return state.second.close()
