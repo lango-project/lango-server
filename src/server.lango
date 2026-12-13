@@ -2,7 +2,7 @@ import "./policy"
     resolvePolicies(routes, registry)
 import "./trace"
     trace(message)
-    responseLog(id, method, path, status, session = null)
+    responseLog(id, method, path, status, session = null, clientId = null)
 import "./longpoll_broker"
     class LongpollBroker
 import "./longpoll_session"
@@ -255,7 +255,7 @@ Server:trackResponse(req, res)
                     return null
                 state.done = true
                 if res.writableFinished
-                    responseLog(res.langoRequestId, req.method, target, res.statusCode, res.langoSession)
+                    responseLog(res.langoRequestId, req.method, target, res.statusCode, res.langoSession, res.langoClientId)
                   else
                       trace("HTTP ${req.method} ${target} connection closed before response completed")
                 record.active = record.active - 1
@@ -279,7 +279,20 @@ Server:receive(req, res)
         failed = (status, code)
             capture res
             send(res, failure(status, code))
-        return @static.receive(req, res, failed)
+        if @definition.settings.client == null or req.headers.cookie == null
+            return @static.receive(req, res, failed)
+        return chain dispatch(req, res, "{}", false, null, null, true)
+          then(identity)
+            capture req
+            capture res
+            capture failed
+            res.langoClientId = identity.logClientId
+            return @static.receive(req, res, failed)
+          catch(error)
+            capture req
+            capture res
+            capture failed
+            return @static.receive(req, res, failed)
     if req.method != "POST"
         allowed = "POST"
         if @static != null
@@ -381,7 +394,7 @@ Server:brokerMessage(message)
         capture port
         port.close()
 
-Server:dispatch(req, res, body, authorize = false, token = null, pollResult = null)
+Server:dispatch(req, res, body, authorize = false, token = null, pollResult = null, logIdentity = false)
     settings = @definition.settings
     if @state != "running" or (@active >= settings.workers and @waiting.length >= settings.maxQueue)
         return Promise/resolve(failure(503, "Unavailable"))
@@ -392,6 +405,7 @@ Server:dispatch(req, res, body, authorize = false, token = null, pollResult = nu
         id: id
         task: {
             authorize: authorize
+            logIdentity: logIdentity
             pollResult: pollResult
             body: body
             request: {
@@ -582,6 +596,8 @@ write(res, result)
     if res.destroyed or res.writableEnded
         return null
     try
+        if result.logClientId != null
+            res.langoClientId = result.logClientId
         res.langoSession = result.headers["x-lango-session"]
         res.writeHead(result.status, result.headers)
         res.end(result.body)

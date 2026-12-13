@@ -200,11 +200,33 @@ Runtime:match(path)
     }
 
 Runtime:handle(task)
+    task.logClientId = null
+    return chain Promise/resolve(handleRequest(task))
+      then(result)
+        capture task
+        result.logClientId = task.logClientId
+        return result
+
+Runtime:handleRequest(task)
     Object/freeze(task.request.headers)
     context server = @serverContext
     context request = Object/freeze(task.request)
     context response = new Response()
     context log
+    if task.logIdentity == true
+        if @clients != null
+            context db = @database.scope()
+            try
+                task.logClientId = @clients.lookup()
+            catch error
+                task.logClientId = null
+            finally
+                db.finish()
+        return {
+            status: 200
+            headers: {}
+            body: ""
+        }
     if !originAllowed(@definition.settings.origin, request)
         return failure(403, "OriginRejected")
     matched = match(request.path)
@@ -241,6 +263,8 @@ Runtime:handle(task)
             return expiredSession(true)
         log.warn("[${request.id}] ${request.method} ${request.path} Authorization rejected before handler: ${errorMessage(error)}")
         return failure(401, "Unauthorized")
+    if claims != null
+        task.logClientId = claims.clientId
     if matched == null
         trace("[${request.id}] No route matched ${request.path}")
         return failure(404, "RouteNotFound")
@@ -289,10 +313,9 @@ Runtime:handle(task)
             return error.result()
         log.err("[${request.id}] Client identity failed: ${errorDetails(error)}")
         return failure(500, "InternalServerError")
+    task.logClientId = claims.clientId
     if recovering
-        task = Object/assign({}, task, {
-            continuity: continuity
-        })
+        task.continuity = continuity
     return process(task, route, input, claims, fresh, restored)
 
 Runtime:rotateClient()
@@ -425,6 +448,7 @@ Runtime:process(task, route, input, claims, fresh, restored)
             throw "Handler result is not JSON serializable"
         result = response.result(body)
         updated = tokenClaims(token, claims, result.status < 400)
+        task.logClientId = updated.clientId
         protectedState = formState.publish(claims, updated)
         closeScope(db, true)
         encoded = signResponse(updated)

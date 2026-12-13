@@ -10,6 +10,7 @@ export clientOptions(spec, database, origin)
 export class ClientIdentity(settings, database)
     methods
         initialize()
+        lookup()
         begin(claims, tokens)
         publish(identity, claims, response, tokens)
 
@@ -74,6 +75,20 @@ ClientIdentity:initialize()
         commit_trans()
     finally
         db.finish()
+    return null
+
+# Read-only attribution for transport logs; never creates or renews identity.
+ClientIdentity:lookup()
+    value = readCookie(@settings.cookieName)
+    if value == null
+        return null
+    row = SQL
+        select client_id from _lango_clients where secret_hash = :hash and expires_at > :now
+    row.hash = clientDigest(value)
+    row.now = Date/now()
+    row.execute()
+    if row.next()
+        return row.client_id
     return null
 
 ClientIdentity:begin(claims, tokens)

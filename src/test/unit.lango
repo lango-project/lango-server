@@ -2,7 +2,7 @@ import "../policy"
     policyRegistry(spec)
     resolvePolicies(routes, registry)
 import "../trace"
-    responseLog(id, method, path, status, session = null)
+    responseLog(id, method, path, status, session = null, clientId = null)
 import "../request_identity"
     requestIdentity(id, token)
 import "../error_details"
@@ -698,7 +698,7 @@ captureResponseLogs(entries)
         err: err
     }
     responseLog("request-1", "POST", "/", 401)
-    responseLog("request-2", "POST", "/save", 503)
+    responseLog("request-2", "POST", "/save", 503, null, "client-2")
     responseLog(null, "GET", "/", 200)
     return null
 
@@ -706,8 +706,8 @@ test "HTTP failures log at warning or error level without verbose mode"
     entries = []
     captureResponseLogs(entries)
     assert entries.length == 2
-    assert entries[0] == "warn:[request-1] HTTP POST / completed status=401"
-    assert entries[1] == "err:[request-2] HTTP POST /save completed status=503"
+    assert entries[0] == "warn:[request-1] HTTP POST / completed status=401 clientId=null"
+    assert entries[1] == "err:[request-2] HTTP POST /save completed status=503 clientId=client-2"
 
 captureExpiredLog(entries)
     info = (message)
@@ -723,7 +723,7 @@ test "session expiration has one informational completion record"
     entries = []
     captureExpiredLog(entries)
     assert entries.length == 1
-    assert entries[0] == "[expired] HTTP POST /save completed status=401 reason=SessionExpired"
+    assert entries[0] == "[expired] HTTP POST /save completed status=401 clientId=null reason=SessionExpired"
 
 
 test "origin options require an exact configured origin and strict attributes"

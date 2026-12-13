@@ -17,7 +17,7 @@ fixture()
     fs/writeFileSync(path/join(dir, "outside.txt"), "outside")
     return dir
 
-configured(dir, mount, fallback = null, runtime = false)
+configured(dir, mount, fallback = null, runtime = false, managed = false)
     builder = new api/Builder(process.cwd())
     builder.configure({
         key: "01234567890123456789012345678901"
@@ -30,6 +30,20 @@ configured(dir, mount, fallback = null, runtime = false)
             runtime: runtime
         }
     })
+    if managed
+        builder.configure({
+            database: {
+                type: "sqlite"
+                file: path/join(dir, "clients.sqlite")
+            }
+            client: {
+                allowHttpLoopback: true
+            }
+            origin: {
+                url: "http://127.0.0.1:3000"
+                required: true
+            }
+        })
     builder.endpoint({
         path: "/"
         module: path/resolve(".test-output/handlers.mjs")
@@ -267,6 +281,81 @@ test "opt-in HTML fallback preserves asset errors and the explicit compiler runt
       finally
         capture fs
         capture dir
+        fs/rmSync(dir, {
+            recursive: true
+            force: true
+        })
+
+
+test "static rejection logs attribute a valid persistent cookie without issuing identity headers"
+    return staticIdentityLog()
+
+staticIdentityLog()
+    dir = fixture()
+    entries = []
+    record = (message)
+        capture entries
+        entries.add(message)
+    context log = {
+        verbose: false
+        debug: record
+        info: record
+        warn: record
+        err: record
+    }
+    server = configured(dir, "/", null, false, true)
+    state = {}
+    return chain server.start()
+      then(address)
+        capture state
+        state.address = address
+        return request(state.address, "/", {
+            method: "POST"
+            headers: {
+                "Content-Type": "application/json"
+                Origin: "http://127.0.0.1:3000"
+            }
+            body: "{}"
+        })
+      then(result)
+        capture state
+        assert result.status == 200
+        state.client = from_json(result.body).clientId
+        assert is_string(state.client)
+        cookie = result.headers.get("set-cookie").split(";")[0]
+        return request(state.address, "/.well-known/appspecific/com.chrome.devtools.json", {
+            headers: {
+                Cookie: cookie
+            }
+        })
+      then(result)
+        capture state
+        capture entries
+        assert result.status == 403
+        assert result.headers.get("set-cookie") == null
+        assert result.headers.get("x-lango-token") == null
+        attributed = (line)
+            capture state
+            return line.includes("HTTP GET /.well-known/appspecific/com.chrome.devtools.json completed status=403 clientId=${state.client}")
+        assert entries.some(attributed)
+        return request(state.address, "/.well-known/appspecific/com.chrome.devtools.json", {
+            headers: {
+                Cookie: "lango-client-loopback-3000=invalid"
+            }
+        })
+      then(result)
+        capture entries
+        assert result.status == 403
+        assert result.headers.get("set-cookie") == null
+        unknown = (line)
+            return line.includes("completed status=403 clientId=null")
+        assert entries.some(unknown)
+      finally
+        capture server
+        return server.close()
+      finally
+        capture dir
+        capture fs
         fs/rmSync(dir, {
             recursive: true
             force: true
